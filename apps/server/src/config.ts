@@ -26,12 +26,52 @@ export type AppConfig = z.infer<typeof EnvSchema>;
 
 export const config: AppConfig = EnvSchema.parse(process.env);
 
-export function getEffectiveApiKey(): string {
-  if (config.LLM_API_KEY) return config.LLM_API_KEY;
-  if (config.LLM_PROVIDER === 'gemini') return config.GEMINI_API_KEY;
-  if (config.LLM_PROVIDER === 'anthropic' || config.LLM_PROVIDER === 'claude') {
-    return config.ANTHROPIC_API_KEY;
+export function resolveLlmConfig(): {
+  provider: 'gemini' | 'anthropic' | 'groq';
+  model: string;
+  apiKey: string;
+} {
+  const provider = config.LLM_PROVIDER === 'claude' ? 'anthropic' : config.LLM_PROVIDER;
+
+  if (config.LLM_API_KEY && provider !== 'mock') {
+    return { provider, model: config.LLM_MODEL, apiKey: config.LLM_API_KEY };
   }
-  if (config.LLM_PROVIDER === 'groq') return config.GROQ_API_KEY;
-  return '';
+  if (provider === 'gemini' && config.GEMINI_API_KEY) {
+    return { provider: 'gemini', model: config.LLM_MODEL || 'gemini-2.5-flash', apiKey: config.GEMINI_API_KEY };
+  }
+  if (provider === 'anthropic' && config.ANTHROPIC_API_KEY) {
+    return {
+      provider: 'anthropic',
+      model: config.LLM_MODEL.startsWith('claude') ? config.LLM_MODEL : 'claude-3-5-haiku-latest',
+      apiKey: config.ANTHROPIC_API_KEY,
+    };
+  }
+  if (provider === 'groq' && config.GROQ_API_KEY) {
+    return {
+      provider: 'groq',
+      model: config.LLM_MODEL.startsWith('llama') ? config.LLM_MODEL : 'llama-3.3-70b-versatile',
+      apiKey: config.GROQ_API_KEY,
+    };
+  }
+
+  // Fallback: auto-select whichever provider key is configured
+  if (config.GEMINI_API_KEY) {
+    return { provider: 'gemini', model: 'gemini-2.5-flash', apiKey: config.GEMINI_API_KEY };
+  }
+  if (config.ANTHROPIC_API_KEY) {
+    return { provider: 'anthropic', model: 'claude-3-5-haiku-latest', apiKey: config.ANTHROPIC_API_KEY };
+  }
+  if (config.GROQ_API_KEY) {
+    return { provider: 'groq', model: 'llama-3.3-70b-versatile', apiKey: config.GROQ_API_KEY };
+  }
+
+  return {
+    provider: provider === 'mock' ? 'gemini' : provider,
+    model: config.LLM_MODEL,
+    apiKey: '',
+  };
+}
+
+export function getEffectiveApiKey(): string {
+  return resolveLlmConfig().apiKey;
 }

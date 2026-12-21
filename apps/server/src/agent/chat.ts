@@ -7,7 +7,7 @@ import { desc, eq } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
 import { createRateLimiter, requireWebAuth } from '../api/middleware.js';
-import { config, getEffectiveApiKey } from '../config.js';
+import { config, resolveLlmConfig } from '../config.js';
 import { db } from '../db/index.js';
 import { chatMessages, orderItems, orders, restaurants } from '../db/schema.js';
 import { mintApiTokenForUser, type SafeUserProfile } from '../services/auth.js';
@@ -97,9 +97,7 @@ export function isAffirmativeConfirmation(message: string): boolean {
 }
 
 function resolveLanguageModel() {
-  const apiKey = getEffectiveApiKey();
-  const provider = config.LLM_PROVIDER;
-  const modelId = config.LLM_MODEL;
+  const { provider, model: modelId, apiKey } = resolveLlmConfig();
 
   if (provider === 'gemini') {
     if (!apiKey) {
@@ -109,7 +107,7 @@ function resolveLanguageModel() {
     return google(modelId || 'gemini-2.5-flash');
   }
 
-  if (provider === 'anthropic' || provider === 'claude') {
+  if (provider === 'anthropic') {
     if (!apiKey) {
       throw new Error('ANTHROPIC_API_KEY or LLM_API_KEY is not configured in .env');
     }

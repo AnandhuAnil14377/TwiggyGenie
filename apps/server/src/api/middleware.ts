@@ -38,9 +38,17 @@ export async function requireWebAuth(req: Request, res: Response, next: NextFunc
     if (typeof cookieToken === 'string' && cookieToken.length > 0) {
       const userId = verifySessionJwt(cookieToken);
       if (userId) {
-        req.currentUser = await getUserProfile(userId);
-        next();
-        return;
+        try {
+          req.currentUser = await getUserProfile(userId);
+          next();
+          return;
+        } catch (err) {
+          if (err instanceof TwiggyError && err.code === 'NOT_FOUND') {
+            res.clearCookie(SESSION_COOKIE_NAME);
+          } else {
+            throw err;
+          }
+        }
       }
     }
 
@@ -93,10 +101,14 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
   }
 
   console.error('Unhandled API error:', err);
+  const devMessage =
+    process.env.NODE_ENV !== 'production' && err instanceof Error
+      ? err.message
+      : 'Something went wrong on our end.';
   res.status(500).json({
     error: {
       code: 'INTERNAL_ERROR',
-      message: 'Something went wrong on our end.',
+      message: devMessage,
     },
   });
 }
