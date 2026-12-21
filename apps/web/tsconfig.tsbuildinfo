@@ -1,0 +1,1 @@
+{"root":["./src/App.tsx","./src/api.ts","./src/main.tsx","./src/types.ts","./src/components/AuthScreen.tsx","./src/components/BrowseView.tsx","./src/components/CartPanel.tsx","./src/components/ChatView.tsx","./src/components/DietBadge.tsx","./src/components/OrdersView.tsx","./src/components/ProfileView.tsx"],"version":"5.9.3"}
