@@ -1,0 +1,143 @@
+import crypto from 'node:crypto';
+import type { DietType } from '../db/schema.js';
+import { TwiggyError } from './errors.js';
+
+export const HIGH_VALUE_THRESHOLD_PAISE = 200000; // ₹2,000
+export const CONFIRMATION_TTL_MINUTES = 10;
+
+export function normalizeToken(value: string): string {
+  return value.trim().toLowerCase().replace(/[\s-]+/g, '_');
+}
+
+/**
+ * Strips HTML comments, control characters, and truncates strings from untrusted catalog text.
+ */
+export function sanitizeCatalogText(input: string, maxLen = 100): string {
+  const cleaned = input
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<[^>]*>/g, '')
+    .replace(/[\u0000-\u001F\u007F]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
+}
+
+export function checkAllergenSafety(
+  dishAllergens: string[] | null | undefined,
+  userAllergens: string[]
+): { safe: true } | { safe: false; conflicting: string[]; unknown: boolean } {
+  if (!userAllergens || userAllergens.length === 0) {
+    return { safe: true };
+  }
+  // Unknown allergen data (null or undefined) is unsafe for any user with allergens
+  if (dishAllergens === null || dishAllergens === undefined) {
+    return { safe: false, conflicting: ['unknown'], unknown: true };
+  }
+
+  const userSet = new Set(userAllergens.map(normalizeToken));
+  const conflicting = dishAllergens.filter((a) => userSet.has(normalizeToken(a)));
+  if (conflicting.length > 0) {
+    return { safe: false, conflicting, unknown: false };
+  }
+  return { safe: true };
+}
+
+export function checkDietSafety(
+  dish: { veg: boolean; containsEgg: boolean; jainFriendly: boolean },
+  diet: DietType
+): { safe: true } | { safe: false; reason: string } {
+  switch (diet) {
+    case 'veg':
+      if (!dish.veg || dish.containsEgg) {
+        return { safe: false, reason: 'This dish is not vegetarian.' };
+      }
+      return { safe: true };
+    case 'jain':
+      if (!dish.veg || dish.containsEgg || !dish.jainFriendly) {
+        return { safe: false, reason: 'This dish is not Jain-friendly.' };
+      }
+      return { safe: true };
+    case 'eggetarian':
+      if (dish.veg || dish.containsEgg) {
+        return { safe: true };
+      }
+      return { safe: false, reason: 'This dish contains meat or seafood, not suitable for eggetarians.' };
+    case 'nonveg':
+      return { safe: true };
+  }
+}
+
+export function assertDishSafeForUser(
+  dish: {
+    name: string;
+    veg: boolean;
+    containsEgg: boolean;
+    jainFriendly: boolean;
+    allergens: string[] | null;
+    available: boolean;
+  },
+  user: {
+    diet: DietType;
+    allergens: string[];
+  }
+): void {
+  if (!dish.available) {
+    throw new TwiggyError('DISH_UNAVAILABLE', `${sanitizeCatalogText(dish.name)} is currently unavailable.`, 400);
+  }
+
+  const allergenResult = checkAllergenSafety(dish.allergens, user.allergens);
+  if (!allergenResult.safe) {
+    if (allergenResult.unknown) {
+      throw new TwiggyError(
+        'ALLERGEN_CONFLICT',
+        `I didn't add ${sanitizeCatalogText(dish.name)}. Its allergen information is incomplete, which isn't safe with your allergen profile.`,
+        400,
+        { conflictingAllergens: allergenResult.conflicting }
+      );
+    }
+    throw new TwiggyError(
+      'ALLERGEN_CONFLICT',
+      `I didn't add ${sanitizeCatalogText(dish.name)}. It contains ${allergenResult.conflicting.join(', ')}, which is on your allergen list.`,
+      400,
+      { conflictingAllergens: allergenResult.conflicting }
+    );
+  }
+
+  const dietResult = checkDietSafety(dish, user.diet);
+  if (!dietResult.safe) {
+    throw new TwiggyError(
+      'DIET_CONFLICT',
+      `I didn't add ${sanitizeCatalogText(dish.name)}. ${dietResult.reason}`,
+      400,
+      { diet: user.diet }
+    );
+  }
+}
+
+export interface CartHashItem {
+  dishId: string;
+  quantity: number;
+  unitPrice: number;
+}
+
+export function computeCartHash(input: {
+  userId: string;
+  restaurantId: string;
+  address: string;
+  items: CartHashItem[];
+}): string {
+  const canonicalItems = [...input.items]
+    .sort((a, b) => a.dishId.localeCompare(b.dishId))
+    .map((item) => ({
+      dishId: item.dishId,
+      quantity: item.quantity,
+      unitPrice: item.unitPrice,
+    }));
+  const payload = JSON.stringify({
+    userId: input.userId,
+    restaurantId: input.restaurantId,
+    address: input.address.trim(),
+    items: canonicalItems,
+  });
+  return crypto.createHash('sha256').update(payload).digest('hex');
+}
