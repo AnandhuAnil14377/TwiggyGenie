@@ -1,0 +1,20 @@
+{
+  "name": "twiggy-genie",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Twiggy Genie — Food ordering commerce API, remote MCP v2 server, and AI web agent",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @twiggy/server --filter @twiggy/web dev",
+    "dev:server": "pnpm --filter @twiggy/server dev",
+    "dev:web": "pnpm --filter @twiggy/web dev",
+    "build": "pnpm --filter @twiggy/server build && pnpm --filter @twiggy/web build",
+    "test": "pnpm --filter @twiggy/server test",
+    "db:migrate": "pnpm --filter @twiggy/server db:migrate",
+    "db:seed": "pnpm --filter @twiggy/server db:seed",
+    "eval": "pnpm --filter @twiggy/server eval"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "packageManager": "pnpm@12.21.0"
+}
