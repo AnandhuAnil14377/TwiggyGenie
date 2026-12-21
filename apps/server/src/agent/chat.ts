@@ -109,12 +109,12 @@ function resolveLanguageModel() {
     return google(modelId || 'gemini-2.5-flash');
   }
 
-  if (provider === 'anthropic') {
+  if (provider === 'anthropic' || provider === 'claude') {
     if (!apiKey) {
       throw new Error('ANTHROPIC_API_KEY or LLM_API_KEY is not configured in .env');
     }
     const anthropic = createAnthropic({ apiKey });
-    return anthropic(modelId || 'claude-3-5-haiku-latest');
+    return anthropic(modelId.startsWith('claude') ? modelId : 'claude-3-5-haiku-latest');
   }
 
   if (provider === 'groq') {
