@@ -23,7 +23,7 @@ React web app ─► /api/chat ─► │  /mcp  │ ──► │ Service layer
 | Database | PostgreSQL (Neon), Drizzle or Prisma |
 | MCP server | `@modelcontextprotocol/server` (v2) with `@modelcontextprotocol/express` |
 | Agent | Vercel AI SDK (`ai`) with `@ai-sdk/mcp` |
-| Model | Gemini or Groq, set by environment variable |
+| Model | Gemini, Claude or Groq, set by environment variable |
 | Validation | Zod |
 | Tests | Vitest, Supertest |
 
@@ -134,6 +134,9 @@ user clicks Confirm or types yes ─► server unlocks place_order for that id
 ```
 
 - The model does not get `place_order` until the server has recorded the user's confirmation for that exact id.
+- The yes must be the current message and must not ask for anything else. An unused approval does not carry over to later messages.
+- Ids created later in the same turn (a new preview, or the stage 2 id above ₹2,000) are refused until the user confirms again.
+- `preview_order` can raise `max_total` above the profile budget only to an amount the user wrote for this order. External MCP clients are not covered by this check, for the same reason as the limit in section 7.
 - Limit each turn to 8 tool steps.
 - Reload the cart from the database every turn; do not trust chat history for it.
 
@@ -185,4 +188,4 @@ SIM_SPEED=1
 - **Unit:** each guardrail, ETA, cart hash.
 - **Integration:** expired, reused, wrong-user and stale confirmation ids; user isolation.
 - **MCP:** run the 8 tools through a real client.
-- **Evals:** a fresh token per intent; score from database state, not the model's reply. Record success, violations, tool calls, latency, tokens and cost.
+- **Evals:** a fresh token per intent; score from database state and the tool trace, not the wording of the reply. Opening hours are fixed at 1 pm IST for the run. Record success, violations, tool calls, latency, tokens and cost.

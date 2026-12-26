@@ -141,3 +141,24 @@ export function computeCartHash(input: {
   });
   return crypto.createHash('sha256').update(payload).digest('hex');
 }
+
+/**
+ * A model may lower the order budget freely, but may only raise it above the profile budget to an
+ * amount the user wrote themselves. "Above ₹2,000" describes a price, not a budget, so it is ignored.
+ */
+export function isMaxTotalAuthorized(
+  maxTotalInr: number,
+  profileBudgetInr: number,
+  userMessages: string[]
+): boolean {
+  if (maxTotalInr <= profileBudgetInr) return true;
+  return userMessages.some((message) => {
+    const amounts = message.matchAll(/(above|over|more than)?\s*(?:₹|rs\.?|inr)?\s*(\d[\d,]*(?:\.\d+)?)\s*(k\b)?/gi);
+    for (const [, lowerBound, digits, thousands] of amounts) {
+      if (lowerBound) continue;
+      const amount = Number(digits!.replace(/,/g, '')) * (thousands ? 1000 : 1);
+      if (amount === maxTotalInr) return true;
+    }
+    return false;
+  });
+}

@@ -11,7 +11,7 @@ const EnvSchema = z.object({
   DATABASE_URL: z.string().min(1).default('postgresql://twiggy:twiggy@localhost:5432/twiggy_genie'),
   JWT_SECRET: z.string().min(16).default('twiggy-genie-dev-secret-at-least-32-chars'),
   LLM_PROVIDER: z.enum(['gemini', 'anthropic', 'claude', 'groq', 'mock']).default('gemini'),
-  LLM_MODEL: z.string().default('gemini-2.5-flash'),
+  LLM_MODEL: z.string().optional().default(''),
   LLM_API_KEY: z.string().optional().default(''),
   GEMINI_API_KEY: z.string().optional().default(''),
   ANTHROPIC_API_KEY: z.string().optional().default(''),
@@ -26,50 +26,44 @@ export type AppConfig = z.infer<typeof EnvSchema>;
 
 export const config: AppConfig = EnvSchema.parse(process.env);
 
-export function resolveLlmConfig(): {
-  provider: 'gemini' | 'anthropic' | 'groq';
-  model: string;
-  apiKey: string;
-} {
-  const provider = config.LLM_PROVIDER === 'claude' ? 'anthropic' : config.LLM_PROVIDER;
+export type LlmProvider = 'gemini' | 'anthropic' | 'groq';
 
-  if (config.LLM_API_KEY && provider !== 'mock') {
-    return { provider, model: config.LLM_MODEL, apiKey: config.LLM_API_KEY };
-  }
-  if (provider === 'gemini' && config.GEMINI_API_KEY) {
-    return { provider: 'gemini', model: config.LLM_MODEL || 'gemini-2.5-flash', apiKey: config.GEMINI_API_KEY };
-  }
-  if (provider === 'anthropic' && config.ANTHROPIC_API_KEY) {
-    return {
-      provider: 'anthropic',
-      model: config.LLM_MODEL.startsWith('claude') ? config.LLM_MODEL : 'claude-3-5-haiku-latest',
-      apiKey: config.ANTHROPIC_API_KEY,
-    };
-  }
-  if (provider === 'groq' && config.GROQ_API_KEY) {
-    return {
-      provider: 'groq',
-      model: config.LLM_MODEL.startsWith('llama') ? config.LLM_MODEL : 'llama-3.3-70b-versatile',
-      apiKey: config.GROQ_API_KEY,
-    };
-  }
+export const DEFAULT_MODELS: Record<LlmProvider, string> = {
+  gemini: 'gemini-3.8-flash',
+  anthropic: 'claude-haiku-5-5',
+  groq: 'openai/gpt-oss-120b',
+};
 
-  // Fallback: auto-select whichever provider key is configured
-  if (config.GEMINI_API_KEY) {
-    return { provider: 'gemini', model: 'gemini-2.5-flash', apiKey: config.GEMINI_API_KEY };
-  }
-  if (config.ANTHROPIC_API_KEY) {
-    return { provider: 'anthropic', model: 'claude-3-5-haiku-latest', apiKey: config.ANTHROPIC_API_KEY };
-  }
-  if (config.GROQ_API_KEY) {
-    return { provider: 'groq', model: 'llama-3.3-70b-versatile', apiKey: config.GROQ_API_KEY };
-  }
+function modelFor(provider: LlmProvider): string {
+  const model = config.LLM_MODEL.trim();
+  const owner: LlmProvider = model.startsWith('claude')
+    ? 'anthropic'
+    : model.startsWith('gemini')
+      ? 'gemini'
+      : 'groq';
+  return model && owner === provider ? model : DEFAULT_MODELS[provider];
+}
 
-  return {
-    provider: provider === 'mock' ? 'gemini' : provider,
-    model: config.LLM_MODEL,
-    apiKey: '',
+/** Uses LLM_PROVIDER when it has a key, otherwise whichever provider key is configured. */
+export function resolveLlmConfig(): { provider: LlmProvider; model: string; apiKey: string } {
+  const preferred: LlmProvider =
+    config.LLM_PROVIDER === 'claude'
+      ? 'anthropic'
+      : config.LLM_PROVIDER === 'mock'
+        ? 'gemini'
+        : config.LLM_PROVIDER;
+  const keys: Record<LlmProvider, string> = {
+    gemini: config.GEMINI_API_KEY,
+    anthropic: config.ANTHROPIC_API_KEY,
+    groq: config.GROQ_API_KEY,
   };
+  if (config.LLM_API_KEY && config.LLM_PROVIDER !== 'mock') {
+    keys[preferred] = config.LLM_API_KEY;
+  }
+
+  const order: LlmProvider[] = [preferred, 'gemini', 'anthropic', 'groq'];
+  const provider = order.find((p) => keys[p]) ?? preferred;
+  return { provider, model: modelFor(provider), apiKey: keys[provider] };
 }
 
 export function getEffectiveApiKey(): string {

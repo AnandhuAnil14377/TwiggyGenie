@@ -12,7 +12,9 @@ import { db } from '../db/index.js';
 import { chatMessages, orderItems, orders, restaurants } from '../db/schema.js';
 import { mintApiTokenForUser, type SafeUserProfile } from '../services/auth.js';
 import { viewCart } from '../services/cart.js';
-import { computeCartHash } from '../services/guardrails.js';
+import { computeCartHash, isMaxTotalAuthorized } from '../services/guardrails.js';
+import { estimateCostUsd } from './pricing.js';
+import { toLlmError } from './llmErrors.js';
 import {
   approveConfirmationHuman,
   getLatestPendingConfirmation,
@@ -29,6 +31,13 @@ export interface ToolTraceEntry {
   error?: string;
 }
 
+export interface AgentUsage {
+  inputTokens: number;
+  outputTokens: number;
+  /** null when the model's price is unknown. */
+  costUsd: number | null;
+}
+
 export type ChatStreamEvent =
   | { type: 'tool_start'; id: string; name: string; label: string; input: unknown }
   | { type: 'tool_result'; id: string; name: string; ok: boolean; output?: unknown; error?: string }
@@ -39,7 +48,7 @@ export type ChatStreamEvent =
       type: 'done';
       message: string;
       toolCalls: ToolTraceEntry[];
-      usage: { inputTokens: number; outputTokens: number; costUsd: number };
+      usage: AgentUsage;
     }
   | { type: 'error'; message: string };
 
@@ -54,76 +63,48 @@ const TOOL_LABELS: Record<string, string> = {
   cancel_order: 'Cancelling order',
 };
 
+const AFFIRMATIVE =
+  /\b(yes|y|yeah|yep|yup|ok|okay|sure|confirm|confirmed|haan|ha|go ahead|do it|kar do|place (it|(the |my )?order))\b/;
+const CONFIRMATION_WORDS = new Set(
+  (
+    'yes y yeah yep yup ok okay sure confirm confirmed haan ha go ahead do it kar do place the my order ' +
+    'please now that this thanks genie proceed looks good great perfect ji bhai'
+  ).split(' ')
+);
+
+/** True only when the whole message is a yes. "ok show me desserts" asks for something else. */
 export function isAffirmativeConfirmation(message: string): boolean {
+  if (message.includes('?')) return false;
   const normalized = message
-    .trim()
     .toLowerCase()
-    .replace(/[.!?,]/g, ' ')
+    .replace(/[.!,]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-
-  if (!normalized) return false;
-  const exactPhrases = new Set([
-    'yes',
-    'y',
-    'yeah',
-    'yep',
-    'yup',
-    'ok',
-    'okay',
-    'confirm',
-    'confirmed',
-    'yes please',
-    'yes confirm',
-    'yes place it',
-    'yes place the order',
-    'place order',
-    'place the order',
-    'go ahead',
-    'do it',
-    'sure',
-    'haan',
-    'ha',
-    'kar do',
-    'haan kar do',
-    'confirm order',
-  ]);
-  if (exactPhrases.has(normalized)) return true;
-
   return (
-    /^(yes|yeah|yep|confirm|ok|okay|haan)\b/.test(normalized) &&
-    !/\b(but|change|instead|swap|remove|add|cancel|no|not|without)\b/.test(normalized)
+    AFFIRMATIVE.test(normalized) && normalized.split(' ').every((w) => CONFIRMATION_WORDS.has(w))
   );
 }
 
 function resolveLanguageModel() {
   const { provider, model: modelId, apiKey } = resolveLlmConfig();
-
-  if (provider === 'gemini') {
-    if (!apiKey) {
-      throw new Error('GEMINI_API_KEY or LLM_API_KEY is not configured in .env');
-    }
-    const google = createGoogleGenerativeAI({ apiKey });
-    return google(modelId || 'gemini-2.5-flash');
+  if (!apiKey) {
+    throw new Error(`No API key configured for LLM provider "${provider}". Set LLM_API_KEY in .env.`);
   }
+  const model =
+    provider === 'gemini'
+      ? createGoogleGenerativeAI({ apiKey })(modelId)
+      : provider === 'anthropic'
+        ? createAnthropic({ apiKey })(modelId)
+        : createGroq({ apiKey })(modelId);
+  return { model, modelId };
+}
 
-  if (provider === 'anthropic') {
-    if (!apiKey) {
-      throw new Error('ANTHROPIC_API_KEY or LLM_API_KEY is not configured in .env');
-    }
-    const anthropic = createAnthropic({ apiKey });
-    return anthropic(modelId.startsWith('claude') ? modelId : 'claude-3-5-haiku-latest');
-  }
-
-  if (provider === 'groq') {
-    if (!apiKey) {
-      throw new Error('GROQ_API_KEY or LLM_API_KEY is not configured in .env');
-    }
-    const groq = createGroq({ apiKey });
-    return groq(modelId || 'llama-3.3-70b-versatile');
-  }
-
-  throw new Error(`Unsupported LLM_PROVIDER: ${provider}`);
+/** Same shape as an MCP tool error, for calls the agent gate refuses before they reach /mcp. */
+function gateRefusal(code: string, message: string) {
+  return {
+    isError: true,
+    content: [{ type: 'text', text: JSON.stringify({ error: { code, message } }) }],
+  };
 }
 
 async function getPastOrderMemory(userId: string): Promise<string> {
@@ -207,11 +188,15 @@ export async function runAgentTurn(params: {
   message: string;
   mcpUrl?: string;
   history?: ModelMessage[];
+  /** Earlier user messages that may state a budget for this order. Defaults to all of `history`. */
+  priorUserMessages?: string[];
   onEvent?: (ev: ChatStreamEvent) => void;
 }): Promise<{
   reply: string;
+  /** False when the model produced no text and `reply` is a fallback. */
+  replied: boolean;
   toolCalls: ToolTraceEntry[];
-  usage: { inputTokens: number; outputTokens: number; costUsd: number };
+  usage: AgentUsage;
 }> {
   const mcpUrl = params.mcpUrl ?? config.MCP_URL;
   const emit = params.onEvent ?? (() => {});
@@ -243,10 +228,8 @@ export async function runAgentTurn(params: {
     });
 
     if (currentHash === pendingConf.cartHash) {
-      const alreadyApproved = await isConfirmationHumanApproved(params.user.id, pendingConf.id);
-      if (alreadyApproved) {
-        unlockedConfirmationId = pendingConf.id;
-      } else if (isAffirmativeConfirmation(params.message)) {
+      // The yes must be this message: an approval left unused by an earlier turn does not carry over.
+      if (isAffirmativeConfirmation(params.message)) {
         await approveConfirmationHuman(params.user.id, pendingConf.id);
         unlockedConfirmationId = pendingConf.id;
       }
@@ -276,6 +259,42 @@ export async function runAgentTurn(params: {
   });
 
   const toolCalls: ToolTraceEntry[] = [];
+  const userMessages = [
+    ...(params.priorUserMessages ??
+      (params.history ?? []).flatMap((m) =>
+        m.role === 'user' && typeof m.content === 'string' ? [m.content] : []
+      )),
+    params.message,
+  ];
+
+  // Approval covers one confirmation id. Ids minted later in this turn (a re-preview, or the
+  // stage-2 id above ₹2,000) have no human approval, so the model cannot use them yet.
+  const checkGate = async (name: string, input: unknown) => {
+    const args = (input ?? {}) as { confirmation_id?: string; max_total?: number };
+    if (name === 'place_order') {
+      const approved =
+        args.confirmation_id !== undefined &&
+        args.confirmation_id === unlockedConfirmationId &&
+        (await isConfirmationHumanApproved(params.user.id, args.confirmation_id));
+      if (!approved) {
+        return gateRefusal(
+          'CONFIRMATION_INVALID',
+          'The user has not confirmed this preview. Show it, ask for a yes, and stop here.'
+        );
+      }
+    }
+    if (
+      name === 'preview_order' &&
+      typeof args.max_total === 'number' &&
+      !isMaxTotalAuthorized(args.max_total, params.user.defaultBudgetInr, userMessages)
+    ) {
+      return gateRefusal(
+        'OVER_BUDGET',
+        `The user did not state a ₹${args.max_total} budget. Their budget is ₹${params.user.defaultBudgetInr}. Ask before raising it.`
+      );
+    }
+    return null;
+  };
 
   try {
     const allTools = await mcpClient.tools();
@@ -296,7 +315,7 @@ export async function runAgentTurn(params: {
         emit({ type: 'tool_start', id: callId, name, label, input });
 
         try {
-          const rawResult = await originalExecute(input, options);
+          const rawResult = (await checkGate(name, input)) ?? (await originalExecute(input, options));
           let parsedPayload: Record<string, unknown> | undefined;
           if (rawResult && typeof rawResult === 'object') {
             const r = rawResult as {
@@ -370,18 +389,23 @@ export async function runAgentTurn(params: {
       } as (typeof allTools)[string];
     }
 
-    const model = resolveLanguageModel();
+    const { model, modelId } = resolveLanguageModel();
     const messages: ModelMessage[] = [
       ...(params.history ?? []),
       { role: 'user', content: params.message },
     ];
 
+    // textStream ends quietly on a provider failure, so keep the original error to rethrow.
+    let streamError: unknown;
     const result = streamText({
       model,
       system: systemPrompt,
       messages,
       tools: activeTools,
       stopWhen: stepCountIs(8),
+      onError: ({ error }) => {
+        streamError ??= error;
+      },
     });
 
     let fullReply = '';
@@ -390,13 +414,17 @@ export async function runAgentTurn(params: {
       emit({ type: 'delta', text: chunk });
     }
 
+    if (streamError !== undefined) throw toLlmError(streamError);
+
     const totalUsage = await result.totalUsage;
     const inputTokens = totalUsage.inputTokens ?? 0;
     const outputTokens = totalUsage.outputTokens ?? 0;
-    // Approximate blended cost in USD (Gemini Flash / Haiku scale)
-    const costUsd = Number(((inputTokens * 0.15 + outputTokens * 0.6) / 1_000_000).toFixed(6));
+    const costUsd = estimateCostUsd(modelId, inputTokens, outputTokens);
 
-    const finalReply = fullReply.trim() || 'Done! Let me know if you need anything else.';
+    const replied = fullReply.trim().length > 0;
+    const finalReply = replied
+      ? fullReply.trim()
+      : "I couldn't finish that reply. Check your cart, then try again.";
     emit({
       type: 'done',
       message: finalReply,
@@ -406,6 +434,7 @@ export async function runAgentTurn(params: {
 
     return {
       reply: finalReply,
+      replied,
       toolCalls,
       usage: { inputTokens, outputTokens, costUsd },
     };
@@ -474,6 +503,17 @@ export function createChatRouter(): Router {
         .filter((m) => m.role === 'user' || m.role === 'assistant')
         .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content }));
 
+      // A budget stated for an earlier order does not apply to this one.
+      const [lastOrder] = await db
+        .select({ placedAt: orders.placedAt })
+        .from(orders)
+        .where(eq(orders.userId, user.id))
+        .orderBy(desc(orders.placedAt))
+        .limit(1);
+      const priorUserMessages = pastRows
+        .filter((m) => m.role === 'user' && (!lastOrder || m.createdAt > lastOrder.placedAt))
+        .map((m) => m.content);
+
       // Save user message
       await db.insert(chatMessages).values({
         userId: user.id,
@@ -490,6 +530,7 @@ export function createChatRouter(): Router {
         message: userMessage,
         mcpUrl: localMcpUrl,
         history,
+        priorUserMessages,
         onEvent: writeSse,
       });
 
@@ -500,6 +541,7 @@ export function createChatRouter(): Router {
         toolCalls,
       });
     } catch (err) {
+      console.error('[Genie] Chat turn failed:', err);
       const msg = err instanceof Error ? err.message : 'Genie encountered an error.';
       writeSse({ type: 'error', message: msg });
     } finally {
