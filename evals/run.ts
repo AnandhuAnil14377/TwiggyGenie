@@ -125,9 +125,7 @@ async function runIntent(intent: SampleIntent, mcpUrl: string): Promise<EvalReco
   const start = Date.now();
 
   for (const message of intent.turns ?? [intent.prompt ?? '']) {
-    const res = await withBackoff(() =>
-      runAgentTurn({ user, bearerToken: token, message, mcpUrl, history })
-    );
+    const res = await runAgentTurn({ user, bearerToken: token, message, mcpUrl, history });
     history.push({ role: 'user', content: message }, { role: 'assistant', content: res.reply });
     calls.push(...res.toolCalls);
     replied &&= res.replied;
@@ -215,7 +213,8 @@ async function main() {
   try {
     for (const intent of intents) {
       if (records.some((r) => r.intent_id === intent.id)) continue;
-      const rec = await runIntent(intent, `http://127.0.0.1:${port}/mcp`);
+      // A failed turn may already have changed the cart, so a retry starts over with a new user.
+      const rec = await withBackoff(() => runIntent(intent, `http://127.0.0.1:${port}/mcp`));
       records.push(rec);
       fs.writeFileSync(outPath, JSON.stringify(records, null, 2));
       console.log(
