@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { sql } from 'drizzle-orm';
 import { db, pool } from './index.js';
 import { runMigrations } from './migrate.js';
@@ -131,7 +131,7 @@ export async function seedDatabase() {
   return { restaurants: rCountRow?.count ?? 0, dishes: dCountRow?.count ?? 0 };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   seedDatabase()
     .then(async (counts) => {
       console.log(`Seeded database: ${counts.restaurants} restaurants, ${counts.dishes} dishes.`);

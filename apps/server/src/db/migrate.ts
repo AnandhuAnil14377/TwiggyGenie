@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import { pool } from './index.js';
 
 export async function runMigrations() {
@@ -123,7 +124,7 @@ export async function runMigrations() {
   `);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   runMigrations()
     .then(async () => {
       console.log('Migrations completed successfully.');
