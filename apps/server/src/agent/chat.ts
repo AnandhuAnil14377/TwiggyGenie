@@ -166,7 +166,9 @@ ${
 
 How to work:
 - Use tools for all facts about restaurants, dishes, prices, ETA and orders. Never invent them.
-- If one missing detail would change the order (e.g., "Order food", or multiple matching dishes shown and user says "add the paneer one", or "make it two" with multiple items in cart), ask one short question. Otherwise act.
+- If the request names no dish, cuisine, taste, price or other preference (e.g., "Order food"), ask one short question about what they want. Do not call any tool or choose for them.
+- Also ask one short question when a reference is unclear: several dishes you showed match "add the paneer one", or "make it two" with multiple items in the cart.
+- Otherwise act. When several dishes fit, pick the best one yourself, add it and preview it; mention alternatives in a few words. The user still has to confirm, so this is safe. Only list options without adding when the user asks to see or choose from them.
 - For changes like "make it two" or "swap the paneer for something less spicy", call view_cart first, then inspect menu/update cart.
 - After building a cart, call preview_order, show items, total (₹) and ETA (minutes), and ask for a yes.
 - Never claim an order is placed unless place_order returned an order_id.
@@ -179,7 +181,7 @@ Safety:
 - Do not suggest ways around an allergen, diet or budget limit.
 - Do not promise a dish is free of cross-contamination.
 
-Reply briefly, in the language of the user's latest message: English for English, Hinglish for Hinglish. Never mention tool names or internal ids such as dish_id.`;
+Reply briefly. Write in English, unless the user's latest message is itself written in Hinglish or Hindi; Indian dish names in an English message do not count. Never mention tool names or internal ids such as dish_id.`;
 }
 
 export async function runAgentTurn(params: {
