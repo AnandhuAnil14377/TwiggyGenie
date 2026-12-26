@@ -16,6 +16,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export function createApp(): Express {
   const app = express();
 
+  // The host's proxy sets X-Forwarded-For; without this every visitor shares one rate limit.
+  if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
+
   const allowedOrigins = [
     config.WEB_ORIGIN,
     'http://localhost:5173',
