@@ -32,7 +32,7 @@ Key variables:
 - `DATABASE_URL` — PostgreSQL connection string
 - `JWT_SECRET` — secret for web session cookies
 - `LLM_PROVIDER` — `gemini` | `anthropic` | `groq`
-- `LLM_MODEL` — e.g. `gemini-2.5-flash` or `claude-3-5-haiku-latest`
+- `LLM_MODEL` — optional; defaults to `gemini-3.8-flash`, `claude-haiku-5-5` or `openai/gpt-oss-120b` for the chosen provider
 - `LLM_API_KEY` (or `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` / `GROQ_API_KEY`)
 - `SIM_SPEED` — order simulator speed multiplier (`1` = real-time, `10` = 10x faster for demos)
 
@@ -103,6 +103,11 @@ Run the end-to-end eval suite (`evals/run.ts`, scores strictly from PostgreSQL d
 pnpm eval --limit=25
 ```
 
+How scoring works:
+- `evals/score.ts` checks the cart, orders and confirmations in PostgreSQL plus the recorded tool trace, using the per-intent criteria in `evals/criteria.ts`. An agent that does nothing scores 0/40, and one that replies without using tools passes only 6/40 (pure refusals and the clarifying question). The agent never sees the criteria.
+- Opening hours are checked as if it were 1 pm IST, so the result does not depend on when the run starts.
+- If the LLM provider fails, the run stops instead of counting a failed intent. Continue with `pnpm eval --limit=25 --resume`.
+
 ### Eval Results
 
 > Run `pnpm eval --limit=25` with an active `GEMINI_API_KEY` or `ANTHROPIC_API_KEY` in `.env` to populate live numbers in `evals/results/latest.json`.
@@ -121,7 +126,7 @@ pnpm eval --limit=25
 ## Walkthrough Notes
 
 1. **Why the confirmation ID lives in code (not just the prompt):**
-   Prompts can be overridden by adversarial text or model mistakes. `preview_order` hashes the cart items, quantities, unit prices, restaurant, and delivery address into a SHA-256 `cart_hash` stored in `confirmations` with a 10-minute TTL. `place_order` locks that row with `SELECT ... FOR UPDATE`, re-validates ownership, expiry, unused state, `cart_hash` equality, opening hours, diet, allergens, and budget, and requires a stage-2 confirmation if total > ₹2,000. On top of that, the Genie agent omits `place_order` from its tool list until the user explicitly confirms.
+   Prompts can be overridden by adversarial text or model mistakes. `preview_order` hashes the cart items, quantities, unit prices, restaurant, and delivery address into a SHA-256 `cart_hash` stored in `confirmations` with a 10-minute TTL. `place_order` locks that row with `SELECT ... FOR UPDATE`, re-validates ownership, expiry, unused state, `cart_hash` equality, opening hours, diet, allergens, and budget, and requires a stage-2 confirmation if total > ₹2,000. On top of that, the Genie agent omits `place_order` from its tool list until the user's current message is a plain yes, and that yes covers one confirmation ID only. If the model changes the cart and previews again, or receives the stage-2 ID for an order above ₹2,000, it has to stop and ask again.
 2. **Ask versus act:**
    When a user's request is actionable and unambiguous (e.g., *"Something spicy under ₹300"*), Genie searches and proposes a concrete safe option. When a detail would change the order (e.g., *"Order food"*, *"Add the paneer one"* with two paneer dishes visible, or *"Make it two"* with multiple cart items), Genie asks one short clarifying question.
 3. **Dataset inspection & schema alignment:**

@@ -42,6 +42,19 @@ function parseMinutes(hhmm: string): number {
   return h * 60 + m;
 }
 
+let openingHoursOffsetMs = 0;
+
+/**
+ * Lets the in-process eval runner check opening hours at a fixed time of day, so results do not
+ * depend on when it is started. Everything else (expiry, tracking) keeps using the real clock.
+ */
+export function setOpeningHoursOffsetForEvals(offsetMs: number): void {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Opening hours cannot be shifted in production.');
+  }
+  openingHoursOffsetMs = offsetMs;
+}
+
 /**
  * Checks whether a restaurant is open in IST (Asia/Kolkata) at the given instant.
  */
@@ -50,7 +63,7 @@ export function isRestaurantOpen(opensAt: string, closesAt: string, now: Date = 
   if (opensAt === closesAt) return false;
 
   // Convert UTC timestamp to IST (UTC + 330 minutes)
-  const istMs = now.getTime() + 330 * 60 * 1000;
+  const istMs = now.getTime() + openingHoursOffsetMs + 330 * 60 * 1000;
   const istDate = new Date(istMs);
   const currentMins = istDate.getUTCHours() * 60 + istDate.getUTCMinutes();
 
