@@ -5,8 +5,10 @@ import { createApp } from '../src/app.js';
 import { db, pool } from '../src/db/index.js';
 import { confirmations, dishes, orders, restaurants } from '../src/db/schema.js';
 import { seedDatabase } from '../src/db/seed.js';
+import { createEvalUserAndToken } from '../src/services/auth.js';
 import { addToCart } from '../src/services/cart.js';
 import { cancelOrder, placeOrder, previewOrder, trackOrder } from '../src/services/order.js';
+import { searchRestaurants } from '../src/services/search.js';
 import { TwiggyError } from '../src/services/errors.js';
 
 const app = createApp();
@@ -41,6 +43,22 @@ describe('Commerce API, Guardrails & Per-User Isolation Integration Tests', () =
     expect(profileRes.body.user.allergens).toEqual(['peanuts']);
     expect(profileRes.body.user.city).toBe('Bengaluru');
     expect(profileRes.body.user.defaultBudgetInr).toBe(500);
+  });
+
+  it('search matches words in any position, comma-separated alternatives, and lists named dishes first', async () => {
+    const { user } = await createEvalUserAndToken({ diet: 'eggetarian', allergens: [], city: 'Delhi', budget: 500 });
+    const search = async (query: string) => (await searchRestaurants(user.id, { query })).restaurants;
+    const names = (rs: Awaited<ReturnType<typeof search>>) =>
+      new Set(rs.flatMap((r) => r.matching_dishes.map((d) => d.name)));
+
+    expect(names(await search('egg biryani'))).toEqual(new Set(['Egg Dum Biryani']));
+    const either = names(await search('egg biryani, egg curry'));
+    expect(either).toContain('Egg Dum Biryani');
+    expect(either).toContain('Egg Curry');
+    expect(await search('no such dish')).toEqual([]);
+
+    // A restaurant that matches by name or cuisine must still show the dish that was asked for.
+    for (const r of await search('biryani')) expect(r.matching_dishes[0]!.name).toMatch(/biryani/i);
   });
 
   it('isolates carts and orders strictly per user (User A cannot access User B order -> NOT_FOUND)', async () => {

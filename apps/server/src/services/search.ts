@@ -52,6 +52,16 @@ const SPICE_RANK: Record<SpiceLevel, number> = {
   hot: 3,
 };
 
+/** Commas separate alternatives; within one, every word must appear, in any order. */
+function matchesQuery(text: string, query: string): boolean {
+  const haystack = text.toLowerCase();
+  return query
+    .toLowerCase()
+    .split(',')
+    .map((phrase) => phrase.split(/\s+/).filter(Boolean))
+    .some((words) => words.length > 0 && words.every((w) => haystack.includes(w)));
+}
+
 export async function searchRestaurants(
   userId: string,
   filters: SearchFilters
@@ -66,7 +76,7 @@ export async function searchRestaurants(
     .where(eq(restaurants.city, user.city));
 
   const cuisineNeedle = filters.cuisine?.trim().toLowerCase();
-  const queryNeedle = filters.query?.trim().toLowerCase();
+  const query = filters.query?.trim();
   const maxPricePaise =
     filters.max_price !== undefined ? Math.round(filters.max_price * 100) : undefined;
 
@@ -105,10 +115,10 @@ export async function searchRestaurants(
     const travelMinutes = calculateTravelMinutes(user.lat, user.lng, r.lat, r.lng);
     const restDishes = dishesByRest.get(r.id) ?? [];
 
-    const restMatchesQuery = queryNeedle
-      ? r.name.toLowerCase().includes(queryNeedle) ||
-        r.cuisines.some((c) => c.toLowerCase().includes(queryNeedle))
-      : true;
+    const restMatchesQuery =
+      !query || matchesQuery(r.name, query) || r.cuisines.some((c) => matchesQuery(c, query));
+    const dishMatchesQuery = (d: { name: string }, spice: string) =>
+      !!query && matchesQuery(`${d.name} ${spice}`, query);
 
     const matchingDishes: DishSummary[] = [];
 
@@ -123,12 +133,7 @@ export async function searchRestaurants(
       const dishEta = calculateEtaMinutes(user.lat, user.lng, r.lat, r.lng, d.prepMinutes);
       if (filters.max_eta_minutes !== undefined && dishEta > filters.max_eta_minutes) continue;
 
-      if (queryNeedle && !restMatchesQuery) {
-        const dishMatches =
-          d.name.toLowerCase().includes(queryNeedle) ||
-          d.spiceLevel.toLowerCase().includes(queryNeedle);
-        if (!dishMatches) continue;
-      }
+      if (!restMatchesQuery && !dishMatchesQuery(d, d.spiceLevel)) continue;
 
       matchingDishes.push({
         id: d.id,
@@ -149,8 +154,12 @@ export async function searchRestaurants(
 
     if (matchingDishes.length === 0) continue;
 
-    // Sort dishes by price ascending, cap to top 6 per restaurant in search summary
-    matchingDishes.sort((a, b) => a.price_paise - b.price_paise);
+    // Dishes that match the query first, then price ascending; capped to 6 per restaurant below
+    matchingDishes.sort(
+      (a, b) =>
+        Number(dishMatchesQuery(b, b.spice_level)) - Number(dishMatchesQuery(a, a.spice_level)) ||
+        a.price_paise - b.price_paise
+    );
     const minEta = Math.min(...matchingDishes.map((d) => d.eta_minutes));
 
     results.push({

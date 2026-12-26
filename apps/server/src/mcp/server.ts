@@ -125,7 +125,7 @@ export function createTwiggyMcpServer(userId: string): McpServer {
         max_price: z.number().positive().optional().describe('Maximum dish price in INR (e.g. 300 for ₹300)'),
         min_rating: z.number().min(1).max(5).optional().describe('Minimum restaurant rating (1.0 to 5.0)'),
         max_eta_minutes: z.number().positive().optional().describe('Maximum delivery ETA in minutes'),
-        query: z.string().optional().describe('Search term for dish name, spice level, or restaurant name'),
+        query: z.string().optional().describe('Dish, restaurant or spice level (mild, medium, hot). Every word must match; separate alternatives with commas, e.g. "veg biryani, pulao"'),
       }),
       outputSchema: z.object({
         city: z.string(),
@@ -205,7 +205,7 @@ export function createTwiggyMcpServer(userId: string): McpServer {
         'Add a dish or set its quantity in the cart (quantity 0 removes it). Enforces allergen, diet, open-restaurant, and single-restaurant rules.',
       inputSchema: z.object({
         dish_id: z.string().min(1).describe('Dish ID, e.g. dish_0001'),
-        quantity: z.number().int().min(0).max(25).describe('Desired quantity (0 removes the dish)'),
+        quantity: z.number().int().min(0).max(25).describe('Final quantity in the cart, not the amount to add (0 removes the dish)'),
         replace_cart: z
           .boolean()
           .optional()
