@@ -209,7 +209,7 @@ export function createTwiggyMcpServer(userId: string): McpServer {
         replace_cart: z
           .boolean()
           .optional()
-          .describe('Pass true only if the user explicitly wants to replace items from another restaurant'),
+          .describe('Deletes the current cart first. Pass true only after the user agreed to lose those items; asking for a dish from another restaurant is not agreement'),
       }),
       outputSchema: CartOutputSchema,
     },
