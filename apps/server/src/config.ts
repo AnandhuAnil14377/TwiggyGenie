@@ -13,6 +13,7 @@ const EnvSchema = z.object({
   LLM_PROVIDER: z.enum(['gemini', 'anthropic', 'claude', 'groq', 'mock']).default('gemini'),
   LLM_MODEL: z.string().optional().default(''),
   LLM_API_KEY: z.string().optional().default(''),
+  LLM_TIMEOUT_MS: z.coerce.number().int().positive().default(30000),
   GEMINI_API_KEY: z.string().optional().default(''),
   ANTHROPIC_API_KEY: z.string().optional().default(''),
   GROQ_API_KEY: z.string().optional().default(''),

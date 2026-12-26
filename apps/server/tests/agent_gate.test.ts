@@ -146,6 +146,13 @@ describe('LLM provider errors', () => {
     await expect(t.turn('hi')).rejects.toMatchObject({ kind: 'model_not_found', retryable: false });
   }, 60000);
 
+  it('gives up on a provider that never answers', async () => {
+    const t = await setup(900, () => 1);
+    config.LLM_TIMEOUT_MS = 200;
+    gemini.hang();
+    await expect(t.turn('hi')).rejects.toMatchObject({ kind: 'unavailable', retryable: true });
+  }, 5000);
+
   it('never reports success when the model returns nothing', async () => {
     const t = await setup(900, () => 1);
     gemini.script([{ text: '' }]);

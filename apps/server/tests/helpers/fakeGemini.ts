@@ -9,6 +9,8 @@ export interface FakeGemini {
   requests: Json[];
   script(steps: ScriptStep[]): void;
   failWith(status: number, message: string): void;
+  /** Never answers, like an overloaded provider, until the caller aborts. */
+  hang(): void;
   restore(): void;
 }
 
@@ -17,6 +19,7 @@ export function installFakeGemini(): FakeGemini {
   const requests: Json[] = [];
   let steps: ScriptStep[] = [];
   let failure: { status: number; message: string } | null = null;
+  let hanging = false;
 
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);
@@ -24,6 +27,11 @@ export function installFakeGemini(): FakeGemini {
 
     const body = JSON.parse(String(init?.body)) as Json;
     requests.push(body);
+    if (hanging) {
+      return new Promise<Response>((_, reject) => {
+        init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason), { once: true });
+      });
+    }
     if (failure) {
       return new Response(
         JSON.stringify({ error: { code: failure.status, message: failure.message, status: 'ERR' } }),
@@ -46,10 +54,14 @@ export function installFakeGemini(): FakeGemini {
     requests,
     script(next) {
       failure = null;
+      hanging = false;
       steps = [...next];
     },
     failWith(status, message) {
       failure = { status, message };
+    },
+    hang() {
+      hanging = true;
     },
     restore() {
       globalThis.fetch = realFetch;

@@ -28,6 +28,7 @@ export class LlmError extends Error {
 export function toLlmError(err: unknown): LlmError {
   if (err instanceof LlmError) return err;
   const root = RetryError.isInstance(err) ? err.lastError : err;
+  if (root instanceof DOMException && root.name === 'TimeoutError') return new LlmError('unavailable', root);
   if (!APICallError.isInstance(root)) return new LlmError('unknown', root);
 
   const status = root.statusCode;

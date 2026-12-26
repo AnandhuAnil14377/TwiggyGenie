@@ -179,7 +179,7 @@ Safety:
 - Do not suggest ways around an allergen, diet or budget limit.
 - Do not promise a dish is free of cross-contamination.
 
-Reply briefly, in the user's language (supports English and Hinglish).`;
+Reply briefly, in the language of the user's latest message: English for English, Hinglish for Hinglish. Never mention tool names or internal ids such as dish_id.`;
 }
 
 export async function runAgentTurn(params: {
@@ -403,8 +403,13 @@ export async function runAgentTurn(params: {
       messages,
       tools: activeTools,
       stopWhen: stepCountIs(8),
+      timeout: { stepMs: config.LLM_TIMEOUT_MS },
       onError: ({ error }) => {
         streamError ??= error;
+      },
+      // Only the timeout above aborts a turn.
+      onAbort: () => {
+        streamError ??= new DOMException('LLM step timed out', 'TimeoutError');
       },
     });
 
