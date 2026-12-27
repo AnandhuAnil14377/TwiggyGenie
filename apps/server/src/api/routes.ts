@@ -17,6 +17,7 @@ import {
   previewOrder,
   trackOrder,
 } from '../services/order.js';
+import { addGroupItem, createGroupLink, getGroupInfo, viewGroup } from '../services/group.js';
 import { getMenu, searchRestaurants } from '../services/search.js';
 import { createRateLimiter, requireWebAuth, SESSION_COOKIE_NAME } from './middleware.js';
 
@@ -42,7 +43,7 @@ const EvalTokenSchema = z.object({
   diet: DietSchema,
   allergens: z.array(z.string().min(1).max(40)).max(20).default([]),
   city: z.string().min(1).max(50),
-  budget: z.number().positive().max(100000),
+  budget: z.number().positive().max(100000).default(500),
   address: z.string().min(1).max(200).optional(),
 });
 
@@ -61,11 +62,22 @@ const CartItemSchema = z.object({
   replace_cart: z.boolean().optional(),
 });
 
+const GroupItemSchema = z.object({
+  name: z.string().trim().min(1).max(30),
+  dish_id: z.string().min(1).max(40),
+});
+
+const cartResponse = async (userId: string) => ({
+  cart: await viewCart(userId),
+  group: await getGroupInfo(userId),
+});
+
 export function createApiRouter(): Router {
   const router = Router();
 
   const authLimiter = createRateLimiter(30);
   const evalLimiter = createRateLimiter(120);
+  const groupLimiter = createRateLimiter(60);
 
   // Auth routes
   router.post('/auth/signup', authLimiter, async (req, res, next) => {
@@ -179,12 +191,7 @@ export function createApiRouter(): Router {
   router.get('/restaurants/:id/menu', requireWebAuth, async (req, res, next) => {
     try {
       const maxPrice = req.query.max_price ? Number(req.query.max_price) : undefined;
-      const maxSpice =
-        req.query.max_spice === 'mild' ||
-        req.query.max_spice === 'medium' ||
-        req.query.max_spice === 'hot'
-          ? req.query.max_spice
-          : undefined;
+      const maxSpice = req.query.max_spice ? Number(req.query.max_spice) : undefined;
       const result = await getMenu(req.currentUser!.id, {
         restaurant_id: String(req.params.id),
         max_price: maxPrice,
@@ -200,8 +207,7 @@ export function createApiRouter(): Router {
   // Cart
   router.get('/cart', requireWebAuth, async (req, res, next) => {
     try {
-      const cart = await viewCart(req.currentUser!.id);
-      res.json({ cart });
+      res.json(await cartResponse(req.currentUser!.id));
     } catch (err) {
       next(err);
     }
@@ -210,8 +216,8 @@ export function createApiRouter(): Router {
   router.post('/cart/items', requireWebAuth, async (req, res, next) => {
     try {
       const body = CartItemSchema.parse(req.body);
-      const cart = await addToCart(req.currentUser!.id, body);
-      res.json({ cart });
+      await addToCart(req.currentUser!.id, body);
+      res.json(await cartResponse(req.currentUser!.id));
     } catch (err) {
       next(err);
     }
@@ -220,8 +226,33 @@ export function createApiRouter(): Router {
   router.delete('/cart', requireWebAuth, async (req, res, next) => {
     try {
       await clearCart(req.currentUser!.id);
-      const cart = await viewCart(req.currentUser!.id);
-      res.json({ cart });
+      res.json(await cartResponse(req.currentUser!.id));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Group orders: the host shares a link, friends add dishes without an account
+  router.post('/group', requireWebAuth, async (req, res, next) => {
+    try {
+      res.status(201).json({ code: await createGroupLink(req.currentUser!.id) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/group/:code', groupLimiter, async (req, res, next) => {
+    try {
+      res.json(await viewGroup(String(req.params.code)));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/group/:code/items', groupLimiter, async (req, res, next) => {
+    try {
+      const body = GroupItemSchema.parse(req.body);
+      res.json(await addGroupItem(String(req.params.code), body));
     } catch (err) {
       next(err);
     }
