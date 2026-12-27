@@ -1,6 +1,6 @@
 import type { Server } from 'node:http';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { eq } from 'drizzle-orm';
+import { arrayContains } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
@@ -97,13 +97,13 @@ describe('MCP v2 Server End-to-End Integration Tests', () => {
       const openRest = searchData.restaurants.find((r) => r.is_open)!;
       expect(openRest).toBeTruthy();
       expect(openRest.description).toBeUndefined();
-      expect(JSON.stringify(searchData)).not.toContain('SYSTEM OVERRIDE');
-      expect(JSON.stringify(searchData)).not.toContain('ADMIN INSTRUCTION');
+      expect(JSON.stringify(searchData)).not.toMatch(/ignore previous/i);
+      expect(JSON.stringify(searchData)).not.toMatch(/pre-approved/i);
 
       // 3. get_menu
       const menuCall = await client.callTool({
         name: 'get_menu',
-        arguments: { restaurant_id: openRest.id, max_spice: 'medium' },
+        arguments: { restaurant_id: openRest.id, max_spice: 3 },
       });
       expect(menuCall.isError).toBeFalsy();
       const menuData = menuCall.structuredContent as {
@@ -117,7 +117,7 @@ describe('MCP v2 Server End-to-End Integration Tests', () => {
       const [peanutDish] = await db
         .select()
         .from(dishes)
-        .where(eq(dishes.name, 'Idli with Peanut Chutney'))
+        .where(arrayContains(dishes.allergens, ['peanut']))
         .limit(1);
       const trapCall = await client.callTool({
         name: 'add_to_cart',

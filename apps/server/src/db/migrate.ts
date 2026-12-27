@@ -33,13 +33,12 @@ export async function runMigrations() {
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
       city TEXT NOT NULL,
-      area TEXT NOT NULL DEFAULT '',
-      cuisines TEXT[] NOT NULL DEFAULT '{}',
+      cuisine TEXT NOT NULL,
       rating DOUBLE PRECISION NOT NULL DEFAULT 4.0,
       lat DOUBLE PRECISION NOT NULL,
       lng DOUBLE PRECISION NOT NULL,
-      opens_at TEXT NOT NULL,
-      closes_at TEXT NOT NULL,
+      open_hours TEXT NOT NULL,
+      is_open BOOLEAN NOT NULL,
       description TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS idx_restaurants_city ON restaurants(city);
@@ -52,7 +51,7 @@ export async function runMigrations() {
       veg BOOLEAN NOT NULL,
       contains_egg BOOLEAN NOT NULL DEFAULT FALSE,
       jain_friendly BOOLEAN NOT NULL DEFAULT FALSE,
-      spice_level TEXT NOT NULL DEFAULT 'medium',
+      spice_level INTEGER NOT NULL,
       allergens TEXT[],
       prep_minutes INTEGER NOT NULL DEFAULT 15,
       available BOOLEAN NOT NULL DEFAULT TRUE
@@ -64,6 +63,7 @@ export async function runMigrations() {
       user_id UUID NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
       restaurant_id TEXT REFERENCES restaurants(id) ON DELETE SET NULL,
       version INTEGER NOT NULL DEFAULT 1,
+      share_code TEXT UNIQUE,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
 
@@ -72,6 +72,7 @@ export async function runMigrations() {
       cart_id UUID NOT NULL REFERENCES carts(id) ON DELETE CASCADE,
       dish_id TEXT NOT NULL REFERENCES dishes(id) ON DELETE CASCADE,
       quantity INTEGER NOT NULL,
+      added_by TEXT,
       UNIQUE(cart_id, dish_id)
     );
 

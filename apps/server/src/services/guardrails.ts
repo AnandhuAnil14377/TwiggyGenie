@@ -22,9 +22,32 @@ export function sanitizeCatalogText(input: string, maxLen = 100): string {
   return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
 }
 
+/** Dataset tag to the words people use for it. A word may belong to several tags ("nuts"). */
+const ALLERGEN_WORDS: Record<string, string[]> = {
+  peanut: ['peanut', 'groundnut', 'nut'],
+  tree_nut: ['tree_nut', 'nut', 'cashew', 'almond', 'walnut', 'pistachio', 'hazelnut', 'pecan'],
+  dairy: ['dairy', 'milk', 'lactose', 'cheese', 'paneer', 'butter', 'ghee', 'cream', 'curd', 'yogurt'],
+  gluten: ['gluten', 'wheat', 'maida'],
+  soy: ['soy', 'soya', 'soybean', 'soya_bean'],
+  egg: ['egg'],
+  shellfish: ['shellfish', 'seafood', 'prawn', 'shrimp', 'crab', 'lobster', 'crustacean'],
+};
+
+const allergenWord = (value: string) => normalizeToken(value).replace(/s$/, '');
+
+/** Dataset tags covered by what the user typed. Empty when the dataset does not track it. */
+export function allergenTags(typed: string): string[] {
+  const tagsFor = (words: string[]) =>
+    Object.keys(ALLERGEN_WORDS).filter((tag) => words.some((w) => ALLERGEN_WORDS[tag]!.includes(w)));
+  const exact = tagsFor([allergenWord(typed)]);
+  // "cashew nuts" or "dairy products" is not in the list as a whole, so look at each word.
+  return exact.length > 0 ? exact : tagsFor(normalizeToken(typed).split('_').map(allergenWord));
+}
+
 export function checkAllergenSafety(
   dishAllergens: string[] | null | undefined,
-  userAllergens: string[]
+  userAllergens: string[],
+  dishName = ''
 ): { safe: true } | { safe: false; conflicting: string[]; unknown: boolean } {
   if (!userAllergens || userAllergens.length === 0) {
     return { safe: true };
@@ -34,8 +57,15 @@ export function checkAllergenSafety(
     return { safe: false, conflicting: ['unknown'], unknown: true };
   }
 
-  const userSet = new Set(userAllergens.map(normalizeToken));
-  const conflicting = dishAllergens.filter((a) => userSet.has(normalizeToken(a)));
+  const avoid = new Set(userAllergens.flatMap((a) => [allergenWord(a), ...allergenTags(a)]));
+  const conflicting = dishAllergens.filter(
+    (a) => avoid.has(allergenWord(a)) || allergenTags(a).some((tag) => avoid.has(tag))
+  );
+  if (conflicting.length === 0) {
+    // The name is the only evidence for allergens the dataset does not tag, such as fish.
+    const name = normalizeToken(dishName);
+    conflicting.push(...userAllergens.filter((a) => allergenWord(a) && name.includes(allergenWord(a))));
+  }
   if (conflicting.length > 0) {
     return { safe: false, conflicting, unknown: false };
   }
@@ -85,7 +115,7 @@ export function assertDishSafeForUser(
     throw new TwiggyError('DISH_UNAVAILABLE', `${sanitizeCatalogText(dish.name)} is currently unavailable.`, 400);
   }
 
-  const allergenResult = checkAllergenSafety(dish.allergens, user.allergens);
+  const allergenResult = checkAllergenSafety(dish.allergens, user.allergens, dish.name);
   if (!allergenResult.safe) {
     if (allergenResult.unknown) {
       throw new TwiggyError(

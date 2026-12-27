@@ -59,7 +59,7 @@ const DishSchema = z.object({
   veg: z.boolean(),
   contains_egg: z.boolean(),
   jain_friendly: z.boolean(),
-  spice_level: z.enum(['mild', 'medium', 'hot']),
+  spice_level: z.number().describe('0 (none) to 5 (hottest)'),
   allergens: z.array(z.string()),
   prep_minutes: z.number(),
   eta_minutes: z.number(),
@@ -77,7 +77,7 @@ const CartItemOutputSchema = z.object({
   veg: z.boolean(),
   contains_egg: z.boolean(),
   jain_friendly: z.boolean(),
-  spice_level: z.enum(['mild', 'medium', 'hot']),
+  spice_level: z.number().describe('0 (none) to 5 (hottest)'),
   allergens: z.array(z.string()),
   prep_minutes: z.number(),
 });
@@ -118,28 +118,27 @@ export function createTwiggyMcpServer(userId: string): McpServer {
     {
       title: 'Search Restaurants',
       description:
-        "Search open and closed restaurants and safe dishes in the user's city. Unsafe allergen/diet dishes are automatically filtered out. Prices are in INR.",
+        "Search open and closed restaurants and safe dishes in the user's city. Matching dishes that conflict with the user's allergens or diet are left out and counted in excluded_count. Prices are in INR.",
       inputSchema: z.object({
-        cuisine: z.string().optional().describe('Optional cuisine filter, e.g. North Indian, South Indian, Biryani'),
+        cuisine: z.string().optional().describe('Optional cuisine filter, one of: Biryani, Chinese, Desserts, Healthy, North Indian, Seafood, South Indian, Street Food'),
         veg_only: z.boolean().optional().describe('Set true to restrict to pure vegetarian dishes'),
         max_price: z.number().positive().optional().describe('Maximum dish price in INR (e.g. 300 for ₹300)'),
         min_rating: z.number().min(1).max(5).optional().describe('Minimum restaurant rating (1.0 to 5.0)'),
         max_eta_minutes: z.number().positive().optional().describe('Maximum delivery ETA in minutes'),
-        query: z.string().optional().describe('Dish, restaurant or spice level (mild, medium, hot). Every word must match; separate alternatives with commas, e.g. "veg biryani, pulao"'),
+        query: z.string().optional().describe('Dish, restaurant or spice level (mild, medium, spicy). Every word must match; separate alternatives with commas, e.g. "veg biryani, pulao"'),
       }),
       outputSchema: z.object({
         city: z.string(),
+        excluded_count: z.number(),
         restaurants: z.array(
           z.object({
             id: z.string(),
             name: z.string(),
             city: z.string(),
-            area: z.string(),
-            cuisines: z.array(z.string()),
+            cuisine: z.string(),
             rating: z.number(),
             is_open: z.boolean(),
-            opens_at: z.string(),
-            closes_at: z.string(),
+            open_hours: z.string(),
             travel_minutes: z.number(),
             eta_minutes: z.number(),
             matching_dishes: z.array(DishSchema),
@@ -165,21 +164,19 @@ export function createTwiggyMcpServer(userId: string): McpServer {
       description:
         'Fetch safe menu dishes for a restaurant. Dishes matching user allergens or violating diet are excluded.',
       inputSchema: z.object({
-        restaurant_id: z.string().min(1).describe('Restaurant ID, e.g. rest_001'),
+        restaurant_id: z.string().min(1).describe('Restaurant ID, e.g. R001'),
         max_price: z.number().positive().optional().describe('Maximum dish price in INR'),
-        max_spice: z.enum(['mild', 'medium', 'hot']).optional().describe('Maximum spice level'),
+        max_spice: z.number().min(0).max(5).optional().describe('Maximum spice level, 0 (none) to 5 (hottest)'),
       }),
       outputSchema: z.object({
         restaurant: z.object({
           id: z.string(),
           name: z.string(),
           city: z.string(),
-          area: z.string(),
-          cuisines: z.array(z.string()),
+          cuisine: z.string(),
           rating: z.number(),
           is_open: z.boolean(),
-          opens_at: z.string(),
-          closes_at: z.string(),
+          open_hours: z.string(),
           travel_minutes: z.number(),
         }),
         dishes: z.array(DishSchema),
@@ -204,8 +201,8 @@ export function createTwiggyMcpServer(userId: string): McpServer {
       description:
         'Add a dish or set its quantity in the cart (quantity 0 removes it). Enforces allergen, diet, open-restaurant, and single-restaurant rules.',
       inputSchema: z.object({
-        dish_id: z.string().min(1).describe('Dish ID, e.g. dish_0001'),
-        quantity: z.number().int().min(0).max(25).describe('Final quantity in the cart, not the amount to add (0 removes the dish)'),
+        dish_id: z.string().min(1).describe('Dish ID, e.g. D0001'),
+        quantity: z.number().int().min(0).max(25).default(1).describe('Final quantity in the cart, not the amount to add (0 removes the dish)'),
         replace_cart: z
           .boolean()
           .optional()
