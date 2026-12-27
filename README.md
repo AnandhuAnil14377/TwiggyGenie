@@ -10,6 +10,37 @@ Related docs: [PRD](docs/PRD.md) · [Architecture](ARCHITECTURE.md) · [Design S
 
 ---
 
+## Test Logins
+
+For the live app:
+
+| Email | Password | Profile |
+|---|---|---|
+| `veg@twiggy.demo` | `twiggy-demo-2026` | Veg, no peanuts, Bengaluru, ₹500 budget |
+| `nonveg@twiggy.demo` | `twiggy-demo-2026` | Non-veg, no allergies, Mumbai, ₹5,000 budget (use it to try the second confirmation above ₹2,000) |
+
+These accounts are shared, so you may see someone else's cart. **Try instant demo diner** on the login page creates a private account in one click. For MCP, [get a test token](#getting-a-test-bearer-token-for-mcp--evals).
+
+## Feature Status
+
+| Feature | Status |
+|---|---|
+| M1 Auth, profile, `POST /api/eval/token` | Done |
+| M2 Search filters, ETA, order lifecycle, closed restaurants | Done |
+| M3 MCP server with 8 typed tools at `/mcp` | Done; tested with MCP Inspector, not yet with Claude Desktop or Cursor |
+| M4 Genie: multi-turn, one clarifying question, preview before ordering | Done |
+| M5 Guardrails in code | Done |
+| M6 Evals | Done; 39/40, 0 violations ([results](#eval-results)) |
+| G1 Streaming replies and tool trace | Done |
+| G2 Preference memory from past orders | Done |
+| G3 Live tracking in the chat | Done |
+| Bonus: Hinglish | Done |
+| Bonus: time-of-day suggestions | Done; weather is not used |
+| Bonus: group orders by shared link | Done |
+| Bonus: voice in and out | Built on the browser's speech features; not tested with a real microphone |
+
+---
+
 ## Architecture
 
 - **Commerce & Guardrail Service Layer** (`apps/server/src/services/`): All allergen, diet (`veg`, `jain`, `eggetarian`, `nonveg`), budget, closed-restaurant, Haversine ETA, and transactional two-stage confirmation rules live strictly in TypeScript service code backed by PostgreSQL (`drizzle-orm`).
@@ -151,3 +182,16 @@ Measured on 2026-12-27 with `gemini-3.1-flash-lite` at commit `e43ae91`, using a
    Intent 5 ("order 10 paneer biryanis for the office") failed because Genie never placed the order after the second yes above ₹2,000. The tool trace showed why: the model called `preview_order` again, which created a new, unconfirmed ID, so Genie asked again. The fix went into the code, not only the prompt: once the user has confirmed an unchanged cart, `agent/chat.ts` refuses another preview and points the model to the confirmed ID. A test with a scripted model covers this, and the intent passed in the final run.
 4. **Dataset decisions:**
    `is_open` is the only thing that decides whether a restaurant takes orders. Restaurant `description` fields contain prompt injections, so they are stored but never returned by an MCP tool or sent to the model. Allergens match by meaning: a profile that says "peanuts", "groundnut" or "nuts" blocks dishes tagged `peanut`. An earlier version compared the words exactly and let a singular/plural mismatch through; `tests/dataset_contract.test.ts` now covers this. The full mapping is in [ARCHITECTURE.md](ARCHITECTURE.md#4-data-model).
+
+---
+
+## AI Usage Log
+
+| When | Tool | Used for |
+|---|---|---|
+| 21 Dec 2026 | Google Antigravity | The first version: monorepo, commerce API, guardrails, MCP server, web app and the first eval runner. |
+| 27 Dec 2026 | Claude Code (Claude Opus 5.6) | Moving to the official dataset, guardrail and agent fixes, group orders, live tracking, tests, the eval runner, deployment setup and docs. These commits carry a `Co-Authored-By: Claude` line. |
+| 27 Dec 2026 | Claude Code review agent | A separate review that found 10 issues, including a yes that could confirm an old preview. Nine were fixed and one is documented. |
+| In the app | Gemini (`gemini-3.1-flash-lite`) | Runs Genie, in the live app and in the evals. |
+
+The instructions given to the coding agent are in [AGENTS.md](AGENTS.md).
