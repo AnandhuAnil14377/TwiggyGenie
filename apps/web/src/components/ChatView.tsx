@@ -22,6 +22,13 @@ const EXAMPLE_PROMPTS = [
   'Kuch teekha order karo, ₹300 ke andar',
 ];
 
+/** Genie writes **bold** and "* " bullets; nothing else needs formatting. */
+const withBullets = (text: string) => text.replace(/^\s*[*-]\s+/gm, '• ');
+const formatReply = (text: string) =>
+  withBullets(text)
+    .split(/\*\*(.+?)\*\*/g)
+    .map((part, i) => (i % 2 === 1 ? <strong key={i}>{part}</strong> : part));
+
 const ToolTraceRow: React.FC<{ item: ToolTraceItem }> = ({ item }) => {
   const [open, setOpen] = useState(false);
 
@@ -103,7 +110,7 @@ export const ChatView: React.FC<{
     const last = messages[messages.length - 1];
     if (last && last.role === 'assistant' && last.status === 'complete' && last.id !== lastSpokenIdRef.current) {
       lastSpokenIdRef.current = last.id;
-      const utter = new SpeechSynthesisUtterance(last.content);
+      const utter = new SpeechSynthesisUtterance(last.content.replace(/\*/g, ''));
       utter.lang = 'en-IN';
       window.speechSynthesis.cancel();
       window.speechSynthesis.speak(utter);
@@ -254,7 +261,7 @@ export const ChatView: React.FC<{
                   m.role === 'user' ? 'chat-bubble-user' : 'chat-bubble-assistant'
                 }`}
               >
-                {m.content || (m.status === 'streaming' ? 'Thinking...' : '')}
+                {(m.content && (m.role === 'assistant' ? formatReply(m.content) : m.content)) || (m.status === 'streaming' ? 'Thinking...' : '')}
               </div>
             </div>
           ))
