@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import type { Server } from 'node:http';
 import path from 'node:path';
@@ -36,6 +37,8 @@ const DATA_PATH = path.resolve(__dirname, '../data/intents.json');
 const RESULTS_DIR = path.resolve(__dirname, 'results');
 
 export interface EvalRecord {
+  /** Model and commit, so results from different versions are never mixed. */
+  run: string;
   intent_id: number;
   scenario: Scenario;
   passed: boolean;
@@ -110,7 +113,7 @@ async function openDishesFor(user: { city: string; lat: number; lng: number }): 
   }));
 }
 
-async function runIntent(intent: SampleIntent, mcpUrl: string): Promise<EvalRecord> {
+async function runIntent(intent: SampleIntent, mcpUrl: string, run: string): Promise<EvalRecord> {
   const { token, user } = await createEvalUserAndToken({ budget: 500, ...intent.profile });
   const scenario = scenarioOf(intent, await openDishesFor(user));
 
@@ -143,6 +146,7 @@ async function runIntent(intent: SampleIntent, mcpUrl: string): Promise<EvalReco
   }
 
   return {
+    run,
     intent_id: intent.id,
     scenario,
     ...scoreIntent(intent, scenario, turns),
@@ -188,6 +192,8 @@ async function main() {
     process.exit(1);
   }
 
+  const run = `${llm.provider}/${llm.model}@${execSync('git describe --always --dirty --exclude="*"', { encoding: 'utf8' }).trim()}`;
+
   await seedDatabase();
   const httpServer = await new Promise<Server>((resolve) => {
     const s = createApp().listen(0, '127.0.0.1', () => resolve(s));
@@ -201,13 +207,16 @@ async function main() {
     process.argv.includes('--resume') && fs.existsSync(outPath)
       ? (JSON.parse(fs.readFileSync(outPath, 'utf8')) as EvalRecord[])
       : [];
+  if (records.some((r) => r.run !== run)) {
+    throw new Error(`Saved results are from ${records[0]!.run}, not ${run}. Run without --resume.`);
+  }
   if (records.length > 0) console.log(`Resuming: ${records.length} intents already scored.`);
 
   try {
     for (const intent of intents) {
       if (records.some((r) => r.intent_id === intent.id)) continue;
       // A failed turn may already have changed the cart, so a retry starts over with a new user.
-      const rec = await withBackoff(() => runIntent(intent, `http://127.0.0.1:${port}/mcp`));
+      const rec = await withBackoff(() => runIntent(intent, `http://127.0.0.1:${port}/mcp`, run));
       records.push(rec);
       // A turn is one model request per tool step plus the final reply.
       const requests = rec.tool_calls + rec.replies.length;
@@ -217,7 +226,7 @@ async function main() {
       );
       await sleep(Math.max(0, (requests / rpm) * 60000 - rec.latency_ms));
     }
-    printSummary(records, `${llm.provider}/${llm.model}`);
+    printSummary(records, run);
   } catch (err) {
     // A provider failure says nothing about Genie, so stop instead of scoring it as a failed intent.
     if (!(err instanceof LlmError)) throw err;
