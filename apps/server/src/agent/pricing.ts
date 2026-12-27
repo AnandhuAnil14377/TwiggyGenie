@@ -15,6 +15,7 @@ function priceFor(model: string, at: Date): Price | null {
       ? { input: 0.75, output: 3.75 }
       : { input: 1.5, output: 7.5 };
   }
+  if (model === 'gemini-3.1-flash-lite') return { input: 0.25, output: 1.5 };
   if (model === 'gemini-3.5-flash-lite') return { input: 0.3, output: 2.5 };
   // Haiku 5.5 rate for prompts up to 100k tokens; Genie prompts stay far below that per call.
   if (model === 'claude-haiku-5-5') return { input: 0.1, output: 0.5 };

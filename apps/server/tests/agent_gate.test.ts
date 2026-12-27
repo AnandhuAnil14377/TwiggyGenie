@@ -1,7 +1,7 @@
 import type { Server } from 'node:http';
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { isAffirmativeConfirmation, runAgentTurn } from '../src/agent/chat.js';
+import { isAffirmativeConfirmation, localTime, runAgentTurn } from '../src/agent/chat.js';
 import { createApp } from '../src/app.js';
 import { config } from '../src/config.js';
 import { db } from '../src/db/index.js';
@@ -9,7 +9,6 @@ import { dishes, orders, restaurants } from '../src/db/schema.js';
 import { seedDatabase } from '../src/db/seed.js';
 import { createEvalUserAndToken } from '../src/services/auth.js';
 import { addToCart } from '../src/services/cart.js';
-import { isRestaurantOpen } from '../src/services/eta.js';
 import { isMaxTotalAuthorized } from '../src/services/guardrails.js';
 import { previewOrder } from '../src/services/order.js';
 import { call, installFakeGemini, lastConfirmationId, type FakeGemini } from './helpers/fakeGemini.js';
@@ -47,7 +46,7 @@ async function setup(budget: number, quantity: (price: number) => number) {
       !r.dish.containsEgg &&
       r.dish.price >= 15000 &&
       r.dish.price < 40000 &&
-      isRestaurantOpen(r.rest.opensAt, r.rest.closesAt)
+      r.rest.isOpen
   )!;
   await addToCart(user.id, { dish_id: row.dish.id, quantity: quantity(row.dish.price) });
   const turn = (message: string, extra: Partial<Parameters<typeof runAgentTurn>[0]> = {}) =>
@@ -113,6 +112,14 @@ describe('Genie confirmation gate against a misbehaving model', () => {
   });
 });
 
+describe('Time of day', () => {
+  it('uses India time whatever the server clock is set to', () => {
+    expect(localTime(new Date('2026-12-27T07:35:00Z'))).toBe('13:05 (lunch time)');
+    expect(localTime(new Date('2026-12-27T19:00:00Z'))).toBe('00:30 (late-night snack time)');
+    expect(localTime(new Date('2026-12-27T15:00:00Z'))).toBe('20:30 (dinner time)');
+  });
+});
+
 describe('Genie budget gate', () => {
   it('refuses a raised max_total the user never stated, and allows one they did', async () => {
     const t = await setup(100, () => 1);
@@ -142,6 +149,8 @@ describe('LLM provider errors', () => {
     await expect(t.turn('hi')).rejects.toMatchObject({ name: 'LlmError', kind: 'auth', retryable: false });
     gemini.failWith(429, 'Quota exceeded');
     await expect(t.turn('hi')).rejects.toMatchObject({ kind: 'rate_limit', retryable: true });
+    gemini.failWith(429, 'Quota exceeded for GenerateRequestsPerDayPerProjectPerModel-FreeTier');
+    await expect(t.turn('hi')).rejects.toMatchObject({ kind: 'daily_quota', retryable: false });
     gemini.failWith(404, 'model not found');
     await expect(t.turn('hi')).rejects.toMatchObject({ kind: 'model_not_found', retryable: false });
   }, 60000);

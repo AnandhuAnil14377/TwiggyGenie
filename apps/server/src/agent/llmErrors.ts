@@ -1,10 +1,11 @@
 import { APICallError, RetryError } from 'ai';
 
-export type LlmErrorKind = 'auth' | 'rate_limit' | 'model_not_found' | 'unavailable' | 'unknown';
+export type LlmErrorKind = 'auth' | 'rate_limit' | 'daily_quota' | 'model_not_found' | 'unavailable' | 'unknown';
 
 const USER_MESSAGES: Record<LlmErrorKind, string> = {
   auth: "Genie's AI provider rejected the API key. Check the LLM key in the server settings.",
   rate_limit: 'Genie is getting too many requests right now. Try again in a minute.',
+  daily_quota: "Genie has used up its AI provider's free requests for today. Browsing, cart and orders still work.",
   model_not_found: "Genie's AI model is not available. Check LLM_MODEL in the server settings.",
   unavailable: "Genie's AI provider is not responding. Try again in a minute.",
   unknown: 'Genie could not get an answer from its AI provider. Try again.',
@@ -35,7 +36,10 @@ export function toLlmError(err: unknown): LlmError {
   if (status === 401 || status === 403 || (status === 400 && /api key/i.test(root.message))) {
     return new LlmError('auth', root);
   }
-  if (status === 429) return new LlmError('rate_limit', root);
+  if (status === 429) {
+    // Gemini names the exhausted limit in the body, e.g. GenerateRequestsPerDayPerProjectPerModel-FreeTier.
+    return new LlmError(/per_?day/i.test(root.responseBody ?? '') ? 'daily_quota' : 'rate_limit', root);
+  }
   if (status === 404) return new LlmError('model_not_found', root);
   if (status === undefined || status >= 500) return new LlmError('unavailable', root);
   return new LlmError('unknown', root);
