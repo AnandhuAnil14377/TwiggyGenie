@@ -210,3 +210,18 @@ SIM_SPEED=1
 - **Integration:** expired, reused, wrong-user and stale confirmation ids; user isolation.
 - **MCP:** run the 8 tools through a real client.
 - **Evals:** a fresh token per intent; score from database state after every turn. The reply is only read for refusals and clarifying questions, which leave nothing in the database. Record success, violations, tool calls, latency, tokens and cost.
+
+## 14. Trade-offs
+
+| Choice | What we gain | What we give up |
+|---|---|---|
+| Rules live in the service layer, not in prompts | They hold for every client, even if the model is wrong | Genie sometimes proposes something and is refused, which costs a step |
+| `place_order` needs a stored confirmation id | No order without a preview of that exact cart | One more call, and any cart change means previewing again |
+| Any message other than a yes voids the preview | A yes to another question cannot place an old order | Asking "what's the ETA?" means confirming a fresh preview |
+| Genie calls its own server through `/mcp` | One path to test, the same as external clients use | An extra local HTTP call per tool |
+| Order status is calculated from elapsed time | No background jobs, and it survives restarts | It is a simulation; the live page polls every 2 seconds on the server |
+| `is_open` decides, opening hours do not | Follows the dataset's rule | A restaurant can take orders outside its listed hours |
+| Allergies match broadly ("nuts" covers peanuts and tree nuts) | Fails on the safe side | Some safe dishes are hidden |
+| One restaurant per cart | Simple totals, ETA and confirmation | Orders from two restaurants need two carts |
+| One free Render service for web, API and MCP | One address, same-origin cookies, no cost | It sleeps when idle and has a single instance |
+| `gemini-3.1-flash-lite` on the free tier | Fast, no cost | Request limits, and weaker judgement than larger models |
