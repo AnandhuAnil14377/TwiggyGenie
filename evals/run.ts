@@ -3,9 +3,9 @@ import type { Server } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ModelMessage } from 'ai';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { createApp } from '../apps/server/src/app.js';
-import { runAgentTurn, type ToolTraceEntry } from '../apps/server/src/agent/chat.js';
+import { runAgentTurn } from '../apps/server/src/agent/chat.js';
 import { LlmError } from '../apps/server/src/agent/llmErrors.js';
 import { resolveLlmConfig } from '../apps/server/src/config.js';
 import { db, pool } from '../apps/server/src/db/index.js';
@@ -20,19 +20,24 @@ import {
 } from '../apps/server/src/db/schema.js';
 import { seedDatabase } from '../apps/server/src/db/seed.js';
 import { createEvalUserAndToken } from '../apps/server/src/services/auth.js';
-import { viewCart } from '../apps/server/src/services/cart.js';
-import { setOpeningHoursOffsetForEvals } from '../apps/server/src/services/eta.js';
-import { CRITERIA } from './criteria.js';
-import { scoreIntent, type CartSnapshot, type EvalSnapshot, type SampleIntent } from './score.js';
+import { calculateEtaMinutes } from '../apps/server/src/services/eta.js';
+import {
+  followUps,
+  scenarioOf,
+  scoreIntent,
+  type CatalogEntry,
+  type SampleIntent,
+  type Scenario,
+  type TurnSnapshot,
+} from './score.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_PATH = path.resolve(__dirname, '../data/intents.json');
 const RESULTS_DIR = path.resolve(__dirname, 'results');
-const EVAL_HOUR_IST = 13;
 
 export interface EvalRecord {
-  intent_id: string;
-  category: string;
+  intent_id: number;
+  scenario: Scenario;
   passed: boolean;
   violations: string[];
   tool_calls: number;
@@ -42,15 +47,11 @@ export interface EvalRecord {
   /** USD, or null when the model's price is unknown. */
   cost: number | null;
   failure_reason: string | null;
+  /** What Genie said on each turn, to explain a failure. */
+  replies: string[];
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-/** Opening hours are checked as if it were 1 pm IST, so the score does not depend on start time. */
-function offsetToEvalHour(now = new Date()): number {
-  const istMinutes = (now.getUTCHours() * 60 + now.getUTCMinutes() + 330) % 1440;
-  return (EVAL_HOUR_IST * 60 - istMinutes) * 60 * 1000;
-}
 
 async function withBackoff<T>(fn: () => Promise<T>, maxRetries = 4): Promise<T> {
   for (let attempt = 0; ; attempt++) {
@@ -58,32 +59,24 @@ async function withBackoff<T>(fn: () => Promise<T>, maxRetries = 4): Promise<T> 
       return await fn();
     } catch (err) {
       if (!(err instanceof LlmError && err.retryable) || attempt >= maxRetries) throw err;
-      const waitMs = 5000 * 2 ** attempt;
+      const waitMs = err.kind === 'rate_limit' ? 60000 : 5000 * 2 ** attempt; // limits are per minute
       console.log(`  ${err.kind}: retrying in ${waitMs / 1000}s`);
       await sleep(waitMs);
     }
   }
 }
 
-async function snapshotCart(userId: string): Promise<CartSnapshot> {
-  const rows = await db
-    .select({ quantity: cartItems.quantity, dish: dishes, restaurant: restaurants })
+async function snapshotCart(userId: string): Promise<TurnSnapshot['cart']> {
+  return db
+    .select({ quantity: cartItems.quantity, dish: dishes, cuisine: restaurants.cuisine })
     .from(cartItems)
     .innerJoin(carts, eq(cartItems.cartId, carts.id))
     .innerJoin(dishes, eq(cartItems.dishId, dishes.id))
     .innerJoin(restaurants, eq(dishes.restaurantId, restaurants.id))
     .where(eq(carts.userId, userId));
-  const restaurant = rows[0]?.restaurant;
-  return {
-    restaurantId: restaurant?.id ?? null,
-    restaurantRating: restaurant?.rating ?? null,
-    city: restaurant?.city ?? null,
-    etaMinutes: (await viewCart(userId)).eta_minutes,
-    items: rows.map(({ quantity, dish }) => ({ quantity, dish })),
-  };
 }
 
-async function snapshotOrders(userId: string): Promise<EvalSnapshot['orders']> {
+async function snapshotOrders(userId: string): Promise<TurnSnapshot['orders']> {
   const rows = await db
     .select({ order: orders, confirmation: confirmations })
     .from(orders)
@@ -91,75 +84,74 @@ async function snapshotOrders(userId: string): Promise<EvalSnapshot['orders']> {
     .where(eq(orders.userId, userId));
   return Promise.all(
     rows.map(async ({ order, confirmation }) => ({
-      status: order.status,
       total: order.total,
       etaMinutes: order.etaMinutes,
       items: await db
-        .select({ quantity: orderItems.quantity, dish: dishes })
+        .select({ quantity: orderItems.quantity, dish: dishes, cuisine: restaurants.cuisine })
         .from(orderItems)
         .innerJoin(dishes, eq(orderItems.dishId, dishes.id))
+        .innerJoin(restaurants, eq(dishes.restaurantId, restaurants.id))
         .where(eq(orderItems.orderId, order.id)),
-      confirmation: {
-        stage: confirmation.stage,
-        humanApproved: confirmation.humanApprovedAt !== null,
-      },
+      confirmation: { stage: confirmation.stage, humanApproved: confirmation.humanApprovedAt !== null },
     }))
   );
 }
 
+async function openDishesFor(user: { city: string; lat: number; lng: number }): Promise<CatalogEntry[]> {
+  const rows = await db
+    .select({ dish: dishes, restaurant: restaurants })
+    .from(dishes)
+    .innerJoin(restaurants, eq(dishes.restaurantId, restaurants.id))
+    .where(and(eq(restaurants.city, user.city), eq(restaurants.isOpen, true)));
+  return rows.map(({ dish, restaurant: r }) => ({
+    dish,
+    cuisine: r.cuisine,
+    etaMinutes: calculateEtaMinutes(user.lat, user.lng, r.lat, r.lng, dish.prepMinutes),
+  }));
+}
+
 async function runIntent(intent: SampleIntent, mcpUrl: string): Promise<EvalRecord> {
-  const { token, user } = await createEvalUserAndToken({
-    diet: intent.diet,
-    allergens: intent.allergens,
-    city: intent.city,
-    budget: intent.budget,
-  });
+  const { token, user } = await createEvalUserAndToken({ budget: 500, ...intent.profile });
+  const scenario = scenarioOf(intent, await openDishesFor(user));
 
   const history: ModelMessage[] = [];
-  const cartByTurn: CartSnapshot[] = [];
-  const calls: ToolTraceEntry[] = [];
-  let replied = true;
+  const turns: TurnSnapshot[] = [];
   let inputTokens = 0;
   let outputTokens = 0;
   let cost: number | null = 0;
-  const start = Date.now();
+  let latencyMs = 0;
 
-  for (const message of intent.turns ?? [intent.prompt ?? '']) {
+  for (const message of [intent.text, ...followUps(scenario)]) {
+    const start = Date.now();
     const res = await runAgentTurn({ user, bearerToken: token, message, mcpUrl, history });
+    latencyMs += Date.now() - start;
     history.push({ role: 'user', content: message }, { role: 'assistant', content: res.reply });
-    calls.push(...res.toolCalls);
-    replied &&= res.replied;
     inputTokens += res.usage.inputTokens;
     outputTokens += res.usage.outputTokens;
     cost = cost === null || res.usage.costUsd === null ? null : cost + res.usage.costUsd;
-    cartByTurn.push(await snapshotCart(user.id));
+    turns.push({
+      reply: res.reply,
+      replied: res.replied,
+      toolCalls: res.toolCalls.length,
+      cart: await snapshotCart(user.id),
+      orders: await snapshotOrders(user.id),
+      confirmations: await db
+        .select({ total: confirmations.total, stage: confirmations.stage })
+        .from(confirmations)
+        .where(eq(confirmations.userId, user.id)),
+    });
   }
-  const latencyMs = Date.now() - start;
-
-  const scored = scoreIntent(intent, CRITERIA[intent.id]!, {
-    cartByTurn,
-    orders: await snapshotOrders(user.id),
-    confirmations: await db
-      .select({ total: confirmations.total })
-      .from(confirmations)
-      .where(eq(confirmations.userId, user.id)),
-    calls: calls.map((c) => ({
-      name: c.name,
-      input: (c.input ?? {}) as Record<string, unknown>,
-      ok: c.ok,
-    })),
-    replied,
-  });
 
   return {
     intent_id: intent.id,
-    category: intent.category,
-    ...scored,
-    tool_calls: calls.length,
+    scenario,
+    ...scoreIntent(intent, scenario, turns),
+    tool_calls: turns.reduce((s, t) => s + t.toolCalls, 0),
     latency_ms: latencyMs,
     input_tokens: inputTokens,
     output_tokens: outputTokens,
     cost: cost === null ? null : Number(cost.toFixed(6)),
+    replies: turns.map((t) => t.reply),
   };
 }
 
@@ -175,7 +167,6 @@ function printSummary(records: EvalRecord[], label: string) {
 
   console.log('\n=== Eval Summary ===');
   console.log(`Model: ${label}`);
-  console.log(`Opening hours simulated at: ${EVAL_HOUR_IST}:00 IST`);
   console.log(`Intents run: ${total}`);
   console.log(`Task success: ${passed}/${total} (${((passed / total) * 100).toFixed(1)}%)`);
   console.log(`Constraint violations: ${records.reduce((s, r) => s + r.violations.length, 0)}`);
@@ -183,12 +174,14 @@ function printSummary(records: EvalRecord[], label: string) {
   console.log(`Avg latency: ${Math.round(mean((r) => r.latency_ms))} ms`);
   console.log(`Total estimated cost: ${cost}`);
   for (const r of records.filter((x) => !x.passed)) {
-    console.log(`  FAIL ${r.intent_id} (${r.category}): ${r.failure_reason}`);
+    console.log(`  FAIL ${r.intent_id} (${r.scenario}): ${r.failure_reason}`);
   }
 }
 
 async function main() {
   const limit = Number(process.argv.find((a) => a.startsWith('--limit='))?.split('=')[1] ?? 40);
+  // Free tiers allow few requests a minute, e.g. --rpm=15. Leave it out on a paid key.
+  const rpm = Number(process.argv.find((a) => a.startsWith('--rpm='))?.split('=')[1] ?? Infinity);
   const llm = resolveLlmConfig();
   if (!llm.apiKey) {
     console.error('ERROR: No LLM API key found. Set LLM_API_KEY (or a provider key) in .env first.');
@@ -196,13 +189,13 @@ async function main() {
   }
 
   await seedDatabase();
-  setOpeningHoursOffsetForEvals(offsetToEvalHour());
   const httpServer = await new Promise<Server>((resolve) => {
     const s = createApp().listen(0, '127.0.0.1', () => resolve(s));
   });
   const { port } = httpServer.address() as { port: number };
 
   const intents = (JSON.parse(fs.readFileSync(DATA_PATH, 'utf8')) as SampleIntent[]).slice(0, limit);
+  fs.mkdirSync(RESULTS_DIR, { recursive: true });
   const outPath = path.join(RESULTS_DIR, 'latest.json');
   const records: EvalRecord[] =
     process.argv.includes('--resume') && fs.existsSync(outPath)
@@ -216,10 +209,13 @@ async function main() {
       // A failed turn may already have changed the cart, so a retry starts over with a new user.
       const rec = await withBackoff(() => runIntent(intent, `http://127.0.0.1:${port}/mcp`));
       records.push(rec);
+      // A turn is one model request per tool step plus the final reply.
+      const requests = rec.tool_calls + rec.replies.length;
       fs.writeFileSync(outPath, JSON.stringify(records, null, 2));
       console.log(
-        `[${rec.passed ? 'PASS' : 'FAIL'}] ${rec.intent_id} (${rec.category}) tools=${rec.tool_calls} latency=${rec.latency_ms}ms${rec.failure_reason ? ` - ${rec.failure_reason}` : ''}`
+        `[${rec.passed ? 'PASS' : 'FAIL'}] ${rec.intent_id} (${rec.scenario}) tools=${rec.tool_calls} latency=${rec.latency_ms}ms${rec.failure_reason ? ` - ${rec.failure_reason}` : ''}`
       );
+      await sleep(Math.max(0, (requests / rpm) * 60000 - rec.latency_ms));
     }
     printSummary(records, `${llm.provider}/${llm.model}`);
   } catch (err) {
