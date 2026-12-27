@@ -23,7 +23,7 @@ React web app ─► /api/chat ─► │  /mcp  │ ──► │ Service layer
 | Database | PostgreSQL (Neon), Drizzle or Prisma |
 | MCP server | `@modelcontextprotocol/server` (v2) with `@modelcontextprotocol/express` |
 | Agent | Vercel AI SDK (`ai`) with `@ai-sdk/mcp` |
-| Model | Gemini or Groq, set by environment variable |
+| Model | Gemini, Claude or Groq, set by environment variable |
 | Validation | Zod |
 | Tests | Vitest, Supertest |
 
@@ -55,16 +55,24 @@ Money is stored as integer paise.
 |---|---|
 | `users` | id, email, password_hash, diet, allergens[], default_budget, city, address, lat, lng |
 | `api_tokens` | token_hash, user_id, expires_at |
-| `restaurants` | id, name, city, cuisines[], rating, lat, lng, opens_at, closes_at, description |
+| `restaurants` | id, name, city, cuisine, rating, lat, lng, open_hours, is_open, description |
 | `dishes` | id, restaurant_id, name, price, veg, contains_egg, jain_friendly, spice_level, allergens[], prep_minutes, available |
-| `carts` | id, user_id (unique), restaurant_id, version |
-| `cart_items` | cart_id, dish_id, quantity |
+| `carts` | id, user_id (unique), restaurant_id, version, share_code (unique, null unless shared) |
+| `cart_items` | cart_id, dish_id, quantity, added_by (friend names in a group order) |
 | `confirmations` | id, user_id, cart_hash, total, max_total, stage, expires_at, used_at |
 | `orders` | id, user_id, restaurant_id, total, status, eta_minutes, placed_at, cancelled_at, confirmation_id (unique) |
 | `order_items` | order_id, dish_id, name, unit_price, quantity |
 | `chat_messages` | id, user_id, role, content, tool_calls, created_at |
 
-Map these fields to the real dataset. `opens_at`, `closes_at` and `contains_egg` may need another source or a documented assumption.
+How the official dataset (`data/README.md`) maps to these fields:
+
+- Ids are kept as they are (`R001`, `D0001`), because the contest's tests use them.
+- `is_open` alone decides whether a restaurant takes orders. `open_hours` is only shown to users, so a restaurant marked open can be ordered from at any hour, day or night.
+- `veg_type` becomes `veg` (`veg`) and `contains_egg` (`egg`). A `nonveg` dish that also has egg stays off an eggetarian's menu.
+- `spice_level` stays a number from 0 to 5. The dataset README says 1 to 5, but the file also uses 0.
+- `price` is in rupees and is stored in paise. `price_band` and the dish `rating` are not used.
+- The dataset has no stock field, so every dish is seeded as available.
+- Each city has only four to six of the eight cuisines. Delhi and Pune, for example, have no biryani restaurants.
 
 ## 5. REST API
 
@@ -75,6 +83,9 @@ Map these fields to the real dataset. `opens_at`, `closes_at` and `contains_egg`
 | `POST /api/eval/token` | New user from a profile, returns a bearer token |
 | `GET /api/restaurants`, `/api/restaurants/:id/menu` | Browse |
 | `GET /api/cart`, `POST /api/cart/items` | Cart |
+| `POST /api/group` | Share the cart and get a link code |
+| `GET /api/group/:code`, `POST /api/group/:code/items` | A friend views the shared cart and adds a dish (no login) |
+| `POST /api/orders/preview`, `DELETE /api/orders/preview`, `POST /api/orders/confirm` | Preview, drop the preview, confirm |
 | `GET /api/orders/:id`, `/api/orders/:id/events` | Status and SSE stream |
 | `POST /api/chat` | Streaming agent |
 | `GET /health` | Health check |
@@ -85,11 +96,11 @@ Map these fields to the real dataset. `opens_at`, `closes_at` and `contains_egg`
 
 | Tool | Input | Output |
 |---|---|---|
-| `search_restaurants` | cuisine?, veg_only?, max_price?, min_rating?, max_eta_minutes?, query? | restaurants with id, name, rating, eta, is_open, matching dishes |
-| `get_menu` | restaurant_id, max_price?, max_spice? | safe dishes, excluded_count |
-| `add_to_cart` | dish_id, quantity (0 removes), replace_cart? | cart |
+| `search_restaurants` | cuisine?, veg_only?, max_price?, min_rating?, max_eta_minutes?, query? | restaurants with id, name, rating, eta, is_open, matching dishes; excluded_count |
+| `get_menu` | restaurant_id, max_price?, max_spice? (0 to 5) | safe dishes, excluded_count |
+| `add_to_cart` | dish_id, quantity (default 1; 0 removes), replace_cart? | cart |
 | `view_cart` | none | items, total, warnings |
-| `preview_order` | max_total? | confirmation_id, items, total, eta, expires_at, requires_second_confirmation |
+| `preview_order` | max_total? | confirmation_id, cart_version, items, total, eta, expires_at, requires_second_confirmation |
 | `place_order` | confirmation_id | order_id, status, eta, or a second-confirmation response |
 | `track_order` | order_id | status, history, eta |
 | `cancel_order` | order_id | status |
@@ -103,7 +114,7 @@ The user id always comes from the token, never from a tool argument.
 
 1. `preview_order` checks all rules and saves a confirmation with a hash of items, quantities, prices, restaurant and address.
 2. `place_order` runs in one transaction. It locks the confirmation and checks owner, expiry, unused state and matching hash.
-3. It rechecks allergens, diet, budget and opening hours.
+3. It rechecks allergens, diet, budget and whether the restaurant is open.
 4. If the total is above ₹2,000 and `stage = 1`, it uses up that id and returns `SECOND_CONFIRMATION_REQUIRED` with a new `stage = 2` id.
 5. Otherwise it creates the order and marks the id used.
 
@@ -121,7 +132,8 @@ The user id always comes from the token, never from a tool argument.
 | `eggetarian` | dish is veg, or contains egg and no meat or fish |
 | `nonveg` | no diet restriction |
 | Budget | `preview_order`, `place_order` |
-| Closed restaurant | `preview_order`, `place_order` |
+| Closed restaurant | `add_to_cart`, `preview_order`, `place_order` |
+| Allergen spelling | Plurals and common names map to the dataset's tags: "peanuts" and "groundnut" to `peanut`, "nuts" to both nut tags, "milk" to `dairy`. An allergen the dataset does not tag, such as fish, is matched against the dish name, and the cart shows a warning. |
 | Injection | Do not send restaurant descriptions to the model. Cap and clean names. Treat all dataset text as data. |
 
 ## 9. Agent
@@ -134,8 +146,20 @@ user clicks Confirm or types yes ─► server unlocks place_order for that id
 ```
 
 - The model does not get `place_order` until the server has recorded the user's confirmation for that exact id.
+- The yes must be the current message and must not ask for anything else. Any other message, or the Change button, voids earlier previews, so a yes to "Replace your cart?" cannot place an old order.
+- Ids created later in the same turn (a new preview, or the stage 2 id above ₹2,000) are refused until the user confirms again.
+- `preview_order` can raise `max_total` above the profile budget only to an amount the user wrote for this order. External MCP clients are not covered by this check, for the same reason as the limit in section 7.
 - Limit each turn to 8 tool steps.
 - Reload the cart from the database every turn; do not trust chat history for it.
+
+### Group orders
+
+- The host shares `/?group=<code>`. The code is 96 random bits and is the only credential a friend has.
+- A friend sees the restaurant, the cart, the total and the menu. The host's address, budget, email and orders are never sent. The menu is filtered by the host's diet and allergens, because the host's profile is what the guardrails check.
+- A friend can only add dishes, through the same `addToCart` checks. Previewing and ordering need the host's login, and any added dish voids an earlier preview.
+- A dish that breaks the host's allergy or diet rules is refused without saying why, so a friend cannot learn the host's profile.
+- Friend names are kept out of `view_cart`, so text a stranger types never reaches the model.
+- The link ends when the order is placed, or the cart is emptied or replaced.
 
 ## 10. ETA and order simulator
 
@@ -185,4 +209,4 @@ SIM_SPEED=1
 - **Unit:** each guardrail, ETA, cart hash.
 - **Integration:** expired, reused, wrong-user and stale confirmation ids; user isolation.
 - **MCP:** run the 8 tools through a real client.
-- **Evals:** a fresh token per intent; score from database state, not the model's reply. Record success, violations, tool calls, latency, tokens and cost.
+- **Evals:** a fresh token per intent; score from database state after every turn. The reply is only read for refusals and clarifying questions, which leave nothing in the database. Record success, violations, tool calls, latency, tokens and cost.

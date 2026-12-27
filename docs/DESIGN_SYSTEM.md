@@ -104,7 +104,7 @@ Screens: Sign up, Log in, Profile setup, Chat, Order tracking, Order history.
 
 - Diet uses a shape **and** a text label, never color alone: Veg, Jain, Egg, Non-veg.
 - Spice: "Mild", "Medium", "Hot" as text.
-- Allergens: chips such as "Contains peanuts".
+- Allergens: chips such as "Contains peanut".
 
 ## 8. Content voice
 
@@ -113,7 +113,7 @@ Short, plain and specific.
 | Situation | Copy |
 |---|---|
 | Preview | "2 × Paneer Tikka, ₹420, about 28 min. Place the order?" |
-| Allergen block | "I didn't add this. It contains peanuts, which are on your allergen list." |
+| Allergen block | "I didn't add this. It contains peanut, which is on your allergen list." |
 | Over budget | "This comes to ₹640, above your ₹500 budget. Change items or set a new budget?" |
 | High value | "This order is ₹2,350. Please confirm once more." |
 | Closed | "This restaurant is closed now. Want similar open ones?" |

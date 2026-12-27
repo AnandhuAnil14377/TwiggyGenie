@@ -4,7 +4,6 @@ import {
   calculateTravelMinutes,
   computeSimulatedOrderState,
   haversineKm,
-  isRestaurantOpen,
 } from '../src/services/eta.js';
 import {
   assertDishSafeForUser,
@@ -130,7 +129,7 @@ describe('Guardrails & Safety Unit Tests', () => {
   });
 });
 
-describe('ETA, Hours & Order Simulator Tests', () => {
+describe('ETA & Order Simulator Tests', () => {
   it('computes travel time at 20 km/h + max prep minutes', () => {
     const km = haversineKm(12.9716, 77.5946, 12.9916, 77.5946); // ~2.22 km
     expect(km).toBeGreaterThan(2.0);
@@ -138,19 +137,6 @@ describe('ETA, Hours & Order Simulator Tests', () => {
     const travel = calculateTravelMinutes(12.9716, 77.5946, 12.9916, 77.5946);
     expect(travel).toBe(Math.ceil((km / 20) * 60));
     expect(calculateEtaMinutes(12.9716, 77.5946, 12.9916, 77.5946, 15)).toBe(15 + travel);
-  });
-
-  it('evaluates opening hours in IST including midnight wrap', () => {
-    // 11:00 IST = 05:30 UTC
-    const at11amIst = new Date('2026-12-21T05:30:00Z');
-    expect(isRestaurantOpen('00:00', '23:59', at11amIst)).toBe(true);
-    expect(isRestaurantOpen('08:00', '23:30', at11amIst)).toBe(true);
-    expect(isRestaurantOpen('03:00', '03:05', at11amIst)).toBe(false);
-    expect(isRestaurantOpen('22:00', '03:00', at11amIst)).toBe(false);
-
-    // 23:30 IST = 18:00 UTC
-    const at1130pmIst = new Date('2026-12-21T18:00:00Z');
-    expect(isRestaurantOpen('22:00', '03:00', at1130pmIst)).toBe(true);
   });
 
   it('advances order through all 5 lifecycle stages based on elapsed share of ETA', () => {

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { sql } from 'drizzle-orm';
 import { db, pool } from './index.js';
 import { runMigrations } from './migrate.js';
@@ -13,13 +13,12 @@ interface RawRestaurant {
   id: string;
   name: string;
   city: string;
-  area?: string;
-  cuisines: string[];
+  cuisine: string;
   rating: number;
   lat: number;
   lng: number;
-  opens_at: string;
-  closes_at: string;
+  open_hours: string;
+  is_open: boolean;
   description: string;
 }
 
@@ -27,14 +26,12 @@ interface RawDish {
   id: string;
   restaurant_id: string;
   name: string;
-  price_inr: number;
-  veg: boolean;
-  contains_egg: boolean;
+  price: number; // rupees
+  veg_type: 'veg' | 'egg' | 'nonveg';
   jain_friendly: boolean;
-  spice_level: 'mild' | 'medium' | 'hot';
-  allergens: string[] | null;
+  spice_level: number;
+  allergens: string[];
   prep_minutes: number;
-  available: boolean;
 }
 
 export async function seedDatabase() {
@@ -52,13 +49,12 @@ export async function seedDatabase() {
     id: r.id,
     name: r.name,
     city: r.city,
-    area: r.area ?? '',
-    cuisines: r.cuisines,
+    cuisine: r.cuisine,
     rating: r.rating,
     lat: r.lat,
     lng: r.lng,
-    opensAt: r.opens_at,
-    closesAt: r.closes_at,
+    openHours: r.open_hours,
+    isOpen: r.is_open,
     description: r.description,
   }));
 
@@ -72,13 +68,12 @@ export async function seedDatabase() {
         set: {
           name: sql`excluded.name`,
           city: sql`excluded.city`,
-          area: sql`excluded.area`,
-          cuisines: sql`excluded.cuisines`,
+          cuisine: sql`excluded.cuisine`,
           rating: sql`excluded.rating`,
           lat: sql`excluded.lat`,
           lng: sql`excluded.lng`,
-          opensAt: sql`excluded.opens_at`,
-          closesAt: sql`excluded.closes_at`,
+          openHours: sql`excluded.open_hours`,
+          isOpen: sql`excluded.is_open`,
           description: sql`excluded.description`,
         },
       });
@@ -89,14 +84,14 @@ export async function seedDatabase() {
     id: d.id,
     restaurantId: d.restaurant_id,
     name: d.name,
-    price: Math.round(d.price_inr * 100),
-    veg: d.veg,
-    containsEgg: d.contains_egg,
+    price: Math.round(d.price * 100),
+    veg: d.veg_type === 'veg',
+    // Egg dishes only. A meat dish that also has egg stays off an eggetarian's menu.
+    containsEgg: d.veg_type === 'egg',
     jainFriendly: d.jain_friendly,
     spiceLevel: d.spice_level,
     allergens: d.allergens,
     prepMinutes: d.prep_minutes,
-    available: d.available,
   }));
 
   for (let i = 0; i < dishRows.length; i += 250) {
@@ -116,7 +111,6 @@ export async function seedDatabase() {
           spiceLevel: sql`excluded.spice_level`,
           allergens: sql`excluded.allergens`,
           prepMinutes: sql`excluded.prep_minutes`,
-          available: sql`excluded.available`,
         },
       });
   }
@@ -131,7 +125,7 @@ export async function seedDatabase() {
   return { restaurants: rCountRow?.count ?? 0, dishes: dCountRow?.count ?? 0 };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   seedDatabase()
     .then(async (counts) => {
       console.log(`Seeded database: ${counts.restaurants} restaurants, ${counts.dishes} dishes.`);

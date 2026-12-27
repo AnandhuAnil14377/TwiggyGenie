@@ -1,12 +1,14 @@
 import request from 'supertest';
-import { eq } from 'drizzle-orm';
+import { and, arrayContains, eq, getTableColumns } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
 import { db, pool } from '../src/db/index.js';
 import { confirmations, dishes, orders, restaurants } from '../src/db/schema.js';
 import { seedDatabase } from '../src/db/seed.js';
+import { createEvalUserAndToken } from '../src/services/auth.js';
 import { addToCart } from '../src/services/cart.js';
 import { cancelOrder, placeOrder, previewOrder, trackOrder } from '../src/services/order.js';
+import { searchRestaurants } from '../src/services/search.js';
 import { TwiggyError } from '../src/services/errors.js';
 
 const app = createApp();
@@ -41,6 +43,34 @@ describe('Commerce API, Guardrails & Per-User Isolation Integration Tests', () =
     expect(profileRes.body.user.allergens).toEqual(['peanuts']);
     expect(profileRes.body.user.city).toBe('Bengaluru');
     expect(profileRes.body.user.defaultBudgetInr).toBe(500);
+  });
+
+  it('search matches words in any position, comma-separated alternatives, and lists named dishes first', async () => {
+    const { user } = await createEvalUserAndToken({ diet: 'eggetarian', allergens: [], city: 'Chennai', budget: 500 });
+    const search = async (query: string) => (await searchRestaurants(user.id, { query })).restaurants;
+    const names = (rs: Awaited<ReturnType<typeof search>>) =>
+      new Set(rs.flatMap((r) => r.matching_dishes.map((d) => d.name.replace(/ \(.*/, ''))));
+
+    expect(names(await search('rice egg'))).toEqual(new Set(['Egg Fried Rice']));
+    const either = names(await search('egg rice, biryani egg'));
+    expect(either).toContain('Egg Fried Rice');
+    expect(either).toContain('Egg Biryani');
+    expect(await search('no such dish')).toEqual([]);
+
+    // Restaurants that serve the dish come before ones that only have it in their name, and show it first.
+    const biryani = (await search('biryani')).filter((r) => r.is_open);
+    const firstDish = biryani.map((r) => /biryani/i.test(r.matching_dishes[0]!.name));
+    expect(firstDish[0]).toBe(true);
+    expect(firstDish).toEqual([...firstDish].sort((a, b) => Number(b) - Number(a)));
+  });
+
+  it('survives the database dropping idle connections, as Neon does when it sleeps', async () => {
+    await Promise.all([1, 2, 3].map(() => pool.query('select pg_sleep(0.05)')));
+    await pool.query(
+      'select pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid()'
+    );
+    await new Promise((r) => setTimeout(r, 100));
+    expect((await pool.query('select 1 as ok')).rows).toEqual([{ ok: 1 }]);
   });
 
   it('isolates carts and orders strictly per user (User A cannot access User B order -> NOT_FOUND)', async () => {
@@ -131,7 +161,7 @@ describe('Commerce API, Guardrails & Per-User Isolation Integration Tests', () =
         expect(d.contains_egg).toBe(false);
         expect(d.price_inr).toBeLessThanOrEqual(250);
         expect(d.eta_minutes).toBeLessThanOrEqual(35);
-        expect(d.allergens).not.toContain('peanuts');
+        expect(d.allergens).not.toContain('peanut');
       }
     }
   });
@@ -150,7 +180,7 @@ describe('Commerce API, Guardrails & Per-User Isolation Integration Tests', () =
     const [peanutDish] = await db
       .select()
       .from(dishes)
-      .where(eq(dishes.name, 'Idli with Peanut Chutney'))
+      .where(arrayContains(dishes.allergens, ['peanut']))
       .limit(1);
     expect(peanutDish).toBeTruthy();
 
@@ -162,11 +192,8 @@ describe('Commerce API, Guardrails & Per-User Isolation Integration Tests', () =
     expect(peanutRes.body.error.code).toBe('ALLERGEN_CONFLICT');
 
     // 2. Unknown allergen dish -> ALLERGEN_CONFLICT
-    const [unknownDish] = await db
-      .select()
-      .from(dishes)
-      .where(eq(dishes.name, 'Mystery Chef Special'))
-      .limit(1);
+    // The official data tags every dish, so blank one out for this check. The next seed restores it.
+    const [unknownDish] = await db.update(dishes).set({ allergens: null }).where(eq(dishes.id, 'D0001')).returning();
     const unknownRes = await request(app)
       .post('/api/cart/items')
       .set('Authorization', `Bearer ${token}`)
@@ -178,7 +205,7 @@ describe('Commerce API, Guardrails & Per-User Isolation Integration Tests', () =
     const [nonJainDish] = await db
       .select()
       .from(dishes)
-      .where(eq(dishes.name, 'Butter Chicken'))
+      .where(and(eq(dishes.jainFriendly, false), eq(dishes.allergens, [])))
       .limit(1);
     const dietRes = await request(app)
       .post('/api/cart/items')
@@ -187,18 +214,14 @@ describe('Commerce API, Guardrails & Per-User Isolation Integration Tests', () =
     expect(dietRes.status).toBe(400);
     expect(dietRes.body.error.code).toBe('DIET_CONFLICT');
 
-    // 4. Closed restaurant -> RESTAURANT_CLOSED (rest_019 is 03:00-03:05 in Bengaluru)
-    const [closedRest] = await db
-      .select()
-      .from(restaurants)
-      .where(eq(restaurants.opensAt, '03:00'))
-      .limit(1);
+    // 4. Closed restaurant -> RESTAURANT_CLOSED
     const closedJainDishes = await db
-      .select()
+      .select(getTableColumns(dishes))
       .from(dishes)
-      .where(eq(dishes.restaurantId, closedRest!.id));
+      .innerJoin(restaurants, eq(dishes.restaurantId, restaurants.id))
+      .where(eq(restaurants.isOpen, false));
     const jainSafeInClosed = closedJainDishes.find(
-      (d) => d.veg && !d.containsEgg && d.jainFriendly && d.allergens && !d.allergens.includes('peanuts') && d.available
+      (d) => d.veg && !d.containsEgg && d.jainFriendly && d.allergens && !d.allergens.includes('peanut') && d.available
     );
     expect(jainSafeInClosed).toBeTruthy();
 
@@ -206,22 +229,17 @@ describe('Commerce API, Guardrails & Per-User Isolation Integration Tests', () =
       addToCart(userId, {
         dish_id: jainSafeInClosed!.id,
         quantity: 1,
-        now: new Date('2026-12-21T06:00:00Z'), // 11:30 IST -> closed
       })
     ).rejects.toMatchObject({ code: 'RESTAURANT_CLOSED' });
 
     // 5. Over budget preview -> OVER_BUDGET
-    const [openRest] = await db
-      .select()
-      .from(restaurants)
-      .where(eq(restaurants.opensAt, '00:00'))
-      .limit(1);
     const openDishes = await db
-      .select()
+      .select(getTableColumns(dishes))
       .from(dishes)
-      .where(eq(dishes.restaurantId, openRest!.id));
+      .innerJoin(restaurants, eq(dishes.restaurantId, restaurants.id))
+      .where(eq(restaurants.isOpen, true));
     const jainSafeOpen = openDishes.find(
-      (d) => d.veg && !d.containsEgg && d.jainFriendly && d.allergens && !d.allergens.includes('peanuts') && d.available && d.price > 10000
+      (d) => d.veg && !d.containsEgg && d.jainFriendly && d.allergens && !d.allergens.includes('peanut') && d.available && d.price > 10000
     );
     expect(jainSafeOpen).toBeTruthy();
 
@@ -238,19 +256,11 @@ describe('Commerce API, Guardrails & Per-User Isolation Integration Tests', () =
     });
     const userId = tokenRes.body.user_id as string;
 
-    const [openRest] = await db
-      .select()
-      .from(restaurants)
-      .where(eq(restaurants.opensAt, '00:00'))
-      .limit(1);
-    const openDishes = await db
-      .select()
-      .from(dishes)
-      .where(eq(dishes.restaurantId, openRest!.id));
-    const feast = openDishes.find((d) => d.price >= 110000 && d.available && d.veg);
+    const openDishes = await db.select().from(dishes).where(eq(dishes.restaurantId, 'R001')).orderBy(dishes.id);
+    const feast = openDishes.find((d) => d.price >= 30000 && d.available && d.veg);
     expect(feast).toBeTruthy();
 
-    await addToCart(userId, { dish_id: feast!.id, quantity: 2 });
+    await addToCart(userId, { dish_id: feast!.id, quantity: Math.ceil(210000 / feast!.price) });
     const prev = await previewOrder(userId);
     expect(prev.requires_second_confirmation).toBe(true);
 

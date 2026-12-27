@@ -1,4 +1,4 @@
-import type { CartView, Dish, OrderDetail, OrderPreview, Restaurant, UserProfile } from './types';
+import type { CartResponse, Dish, GroupOrder, OrderDetail, OrderPreview, Restaurant, UserProfile } from './types';
 
 export class ApiClientError extends Error {
   public readonly code: string;
@@ -112,18 +112,33 @@ export const api = {
   },
 
   getCart() {
-    return requestJson<{ cart: CartView }>('/api/cart');
+    return requestJson<CartResponse>('/api/cart');
   },
 
   updateCartItem(dish_id: string, quantity: number, replace_cart = false) {
-    return requestJson<{ cart: CartView }>('/api/cart/items', {
+    return requestJson<CartResponse>('/api/cart/items', {
       method: 'POST',
       body: JSON.stringify({ dish_id, quantity, replace_cart }),
     });
   },
 
   clearCart() {
-    return requestJson<{ cart: CartView }>('/api/cart', { method: 'DELETE' });
+    return requestJson<CartResponse>('/api/cart', { method: 'DELETE' });
+  },
+
+  shareCart() {
+    return requestJson<{ code: string }>('/api/group', { method: 'POST' });
+  },
+
+  getGroupOrder(code: string) {
+    return requestJson<GroupOrder>(`/api/group/${encodeURIComponent(code)}`);
+  },
+
+  addGroupItem(code: string, name: string, dish_id: string) {
+    return requestJson<GroupOrder>(`/api/group/${encodeURIComponent(code)}/items`, {
+      method: 'POST',
+      body: JSON.stringify({ name, dish_id }),
+    });
   },
 
   previewOrder(max_total?: number) {
@@ -131,6 +146,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(max_total ? { max_total } : {}),
     });
+  },
+
+  cancelPreview() {
+    return requestJson<{ ok: boolean }>('/api/orders/preview', { method: 'DELETE' });
   },
 
   confirmOrder(confirmation_id: string) {

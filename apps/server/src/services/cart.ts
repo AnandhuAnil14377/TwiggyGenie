@@ -1,9 +1,10 @@
 import { and, eq, sql } from 'drizzle-orm';
 import { db } from '../db/index.js';
-import { cartItems, carts, dishes, restaurants, users, type SpiceLevel } from '../db/schema.js';
+import { cartItems, carts, dishes, restaurants, users } from '../db/schema.js';
 import { TwiggyError } from './errors.js';
-import { calculateEtaMinutes, isRestaurantOpen } from './eta.js';
+import { calculateEtaMinutes } from './eta.js';
 import {
+  allergenTags,
   assertDishSafeForUser,
   checkAllergenSafety,
   checkDietSafety,
@@ -21,7 +22,7 @@ export interface CartItemView {
   veg: boolean;
   contains_egg: boolean;
   jain_friendly: boolean;
-  spice_level: SpiceLevel;
+  spice_level: number;
   allergens: string[];
   prep_minutes: number;
 }
@@ -48,7 +49,7 @@ export interface CartView {
   warnings: string[];
 }
 
-export async function viewCart(userId: string, now: Date = new Date()): Promise<CartView> {
+export async function viewCart(userId: string): Promise<CartView> {
   const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
   if (!user) throw new TwiggyError('NOT_FOUND', 'User not found.', 404);
 
@@ -116,7 +117,7 @@ export async function viewCart(userId: string, now: Date = new Date()): Promise<
     subtotalPaise += linePaise;
     if (dish.prepMinutes > maxPrep) maxPrep = dish.prepMinutes;
 
-    if (!checkAllergenSafety(dish.allergens, user.allergens).safe) {
+    if (!checkAllergenSafety(dish.allergens, user.allergens, dish.name).safe) {
       warnings.push(`${sanitizeCatalogText(dish.name, 60)} conflicts with your allergen settings.`);
     }
     if (!checkDietSafety(dish, user.diet).safe) {
@@ -143,7 +144,11 @@ export async function viewCart(userId: string, now: Date = new Date()): Promise<
     };
   });
 
-  const isOpen = rest ? isRestaurantOpen(rest.opensAt, rest.closesAt, now) : false;
+  for (const a of user.allergens.flatMap((x) => x.split(/[,;/&]/)).filter((x) => x.trim() && allergenTags(x).length === 0)) {
+    warnings.push(`Our menus don't track ${sanitizeCatalogText(a, 40)}. Check with the restaurant before ordering.`);
+  }
+
+  const isOpen = rest?.isOpen ?? false;
   if (rest && !isOpen) {
     warnings.push(`${sanitizeCatalogText(rest.name, 60)} is currently closed.`);
   }
@@ -191,21 +196,18 @@ export async function addToCart(
     dish_id: string;
     quantity: number;
     replace_cart?: boolean;
-    now?: Date;
   }
 ): Promise<CartView> {
   if (!Number.isInteger(input.quantity) || input.quantity < 0 || input.quantity > 25) {
     throw new TwiggyError('VALIDATION_ERROR', 'Quantity must be an integer between 0 and 25.', 400);
   }
 
-  const now = input.now ?? new Date();
-
   await db.transaction(async (tx) => {
     const [user] = await tx.select().from(users).where(eq(users.id, userId)).limit(1);
     if (!user) throw new TwiggyError('NOT_FOUND', 'User not found.', 404);
 
     // Ensure cart row exists
-    let [cart] = await tx.select().from(carts).where(eq(carts.userId, userId)).limit(1);
+    let [cart] = await tx.select().from(carts).where(eq(carts.userId, userId)).limit(1).for('update');
     if (!cart) {
       const [inserted] = await tx
         .insert(carts)
@@ -229,6 +231,7 @@ export async function addToCart(
         .update(carts)
         .set({
           restaurantId: count === 0 ? null : cart.restaurantId,
+          shareCode: count === 0 ? null : cart.shareCode,
           version: cart.version + 1,
           updatedAt: new Date(),
         })
@@ -254,10 +257,10 @@ export async function addToCart(
     assertDishSafeForUser(dish, user);
 
     // Guardrail 2: Closed restaurant
-    if (!isRestaurantOpen(rest.opensAt, rest.closesAt, now)) {
+    if (!rest.isOpen) {
       throw new TwiggyError(
         'RESTAURANT_CLOSED',
-        `${sanitizeCatalogText(rest.name, 60)} is currently closed (${rest.opensAt}–${rest.closesAt}).`,
+        `${sanitizeCatalogText(rest.name, 60)} is closed and not taking orders right now.`,
         400
       );
     }
@@ -296,21 +299,25 @@ export async function addToCart(
       .update(carts)
       .set({
         restaurantId: rest.id,
+        // A group link is for one restaurant's cart, so it ends when the cart is replaced.
+        shareCode: cart.restaurantId === rest.id ? cart.shareCode : null,
         version: cart.version + 1,
         updatedAt: new Date(),
       })
       .where(eq(carts.id, cart.id));
   });
 
-  return viewCart(userId, now);
+  return viewCart(userId);
 }
 
 export async function clearCart(userId: string): Promise<void> {
-  const [cart] = await db.select().from(carts).where(eq(carts.userId, userId)).limit(1);
-  if (!cart) return;
-  await db.delete(cartItems).where(eq(cartItems.cartId, cart.id));
-  await db
-    .update(carts)
-    .set({ restaurantId: null, version: cart.version + 1, updatedAt: new Date() })
-    .where(eq(carts.id, cart.id));
+  await db.transaction(async (tx) => {
+    const [cart] = await tx.select().from(carts).where(eq(carts.userId, userId)).limit(1).for('update');
+    if (!cart) return;
+    await tx.delete(cartItems).where(eq(cartItems.cartId, cart.id));
+    await tx
+      .update(carts)
+      .set({ restaurantId: null, shareCode: null, version: cart.version + 1, updatedAt: new Date() })
+      .where(eq(carts.id, cart.id));
+  });
 }

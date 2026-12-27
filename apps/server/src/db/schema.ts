@@ -12,7 +12,6 @@ import {
 } from 'drizzle-orm/pg-core';
 
 export type DietType = 'veg' | 'jain' | 'eggetarian' | 'nonveg';
-export type SpiceLevel = 'mild' | 'medium' | 'hot';
 export type OrderStatus =
   | 'PLACED'
   | 'ACCEPTED'
@@ -56,13 +55,12 @@ export const restaurants = pgTable(
     id: text('id').primaryKey(),
     name: text('name').notNull(),
     city: text('city').notNull(),
-    area: text('area').notNull().default(''),
-    cuisines: text('cuisines').array().notNull().default([]),
+    cuisine: text('cuisine').notNull(),
     rating: doublePrecision('rating').notNull().default(4.0),
     lat: doublePrecision('lat').notNull(),
     lng: doublePrecision('lng').notNull(),
-    opensAt: text('opens_at').notNull(), // "HH:MM"
-    closesAt: text('closes_at').notNull(), // "HH:MM"
+    openHours: text('open_hours').notNull(), // "HH:MM-HH:MM", shown to users only
+    isOpen: boolean('is_open').notNull(), // decides whether orders are accepted
     description: text('description').notNull().default(''),
   },
   (table) => [index('idx_restaurants_city').on(table.city)]
@@ -80,7 +78,7 @@ export const dishes = pgTable(
     veg: boolean('veg').notNull(),
     containsEgg: boolean('contains_egg').notNull().default(false),
     jainFriendly: boolean('jain_friendly').notNull().default(false),
-    spiceLevel: text('spice_level').$type<SpiceLevel>().notNull().default('medium'),
+    spiceLevel: integer('spice_level').notNull(), // 0 (none) to 5 (hottest)
     allergens: text('allergens').array(), // nullable: null means unknown allergen data
     prepMinutes: integer('prep_minutes').notNull().default(15),
     available: boolean('available').notNull().default(true),
@@ -96,6 +94,7 @@ export const carts = pgTable('carts', {
     .references(() => users.id, { onDelete: 'cascade' }),
   restaurantId: text('restaurant_id').references(() => restaurants.id, { onDelete: 'set null' }),
   version: integer('version').notNull().default(1),
+  shareCode: text('share_code').unique(), // set while the host shares this cart with friends
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -110,6 +109,7 @@ export const cartItems = pgTable(
       .notNull()
       .references(() => dishes.id, { onDelete: 'cascade' }),
     quantity: integer('quantity').notNull(),
+    addedBy: text('added_by'), // friend names from a group order; null for the host
   },
   (table) => [uniqueIndex('uq_cart_items_cart_dish').on(table.cartId, table.dishId)]
 );

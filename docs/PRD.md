@@ -93,6 +93,8 @@ These fill gaps in the brief. Check each against the dataset and the 40 intents.
 | Confirmation expiry | 10 minutes. |
 | Cancel | Allowed in `PLACED` and `ACCEPTED` only. |
 | Travel speed | 20 km/h on straight-line distance. |
+| Open or closed | The dataset's `is_open` flag decides. Opening hours are shown but not enforced. |
+| Group orders | Friends add dishes through a link. The host's profile, budget and confirmation apply to the whole cart. |
 
 ## 7. Good to have and bonus
 
@@ -144,8 +146,8 @@ The targets are our own goals, not results. Report what the script measures.
 
 - [ ] Public GitHub repo, created after the brief unlocked
 - [ ] Live web app and `/mcp` endpoint
-- [ ] README: setup, how to get a test token, eval results
-- [ ] ARCHITECTURE.md
-- [ ] Tests passing
-- [ ] No secrets in git history
-- [ ] Walkthrough notes: why the confirmation id lives in code, ask versus act, one eval failure and the fix
+- [x] README: setup, how to get a test token, eval results
+- [x] ARCHITECTURE.md
+- [x] Tests passing
+- [x] No secrets in git history
+- [x] Walkthrough notes: why the confirmation id lives in code, ask versus act, one eval failure and the fix

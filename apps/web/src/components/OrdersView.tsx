@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { CheckCircle2, Clock, Package, XCircle } from 'lucide-react';
 import { api, ApiClientError } from '../api';
 import type { OrderDetail, OrderStatus } from '../types';
@@ -27,7 +27,7 @@ export const OrderStatusStepper: React.FC<{ order: OrderDetail }> = ({ order }) 
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(5, 1fr)',
+          gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
           gap: 6,
         }}
       >
@@ -38,7 +38,7 @@ export const OrderStatusStepper: React.FC<{ order: OrderDetail }> = ({ order }) 
             <div
               key={stage.key}
               style={{
-                padding: '8px 6px',
+                padding: '8px 2px',
                 borderRadius: 8,
                 textAlign: 'center',
                 border: '1px solid',
@@ -52,7 +52,7 @@ export const OrderStatusStepper: React.FC<{ order: OrderDetail }> = ({ order }) 
                   : done
                   ? 'var(--color-success-bg)'
                   : 'var(--color-bg)',
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: current || done ? 600 : 400,
               }}
             >
@@ -79,30 +79,6 @@ export const OrdersView: React.FC<{
   onSuccess: (msg: string) => void;
 }> = ({ orders, loading, onOrderUpdated, onError, onSuccess }) => {
   const [cancellingId, setCancellingId] = useState<string | null>(null);
-
-  // Subscribe to live SSE updates for the latest active order
-  const activeOrder = orders.find(
-    (o) => o.status !== 'DELIVERED' && o.status !== 'CANCELLED'
-  );
-
-  useEffect(() => {
-    if (!activeOrder) return;
-    const es = new EventSource(`/api/orders/${encodeURIComponent(activeOrder.order_id)}/events`, {
-      withCredentials: true,
-    });
-    es.onmessage = (ev) => {
-      try {
-        const updated = JSON.parse(ev.data) as OrderDetail;
-        onOrderUpdated(updated);
-      } catch {
-        // ignore parse error
-      }
-    };
-    return () => {
-      es.close();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeOrder?.order_id]);
 
   const handleCancel = async (orderId: string) => {
     setCancellingId(orderId);

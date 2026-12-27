@@ -4,6 +4,17 @@ import { api, ApiClientError } from '../api';
 import type { CartView, Dish, Restaurant } from '../types';
 import { DietBadge, SpiceBadge } from './DietBadge';
 
+const CUISINES = [
+  'Biryani',
+  'Chinese',
+  'Desserts',
+  'Healthy',
+  'North Indian',
+  'Seafood',
+  'South Indian',
+  'Street Food',
+];
+
 export const BrowseView: React.FC<{
   cart: CartView | null;
   onAddToCart: (dishId: string, quantity: number) => Promise<void>;
@@ -77,7 +88,7 @@ export const BrowseView: React.FC<{
             <div>
               <h2 className="text-title">{selectedRest.name}</h2>
               <p className="text-small" style={{ color: 'var(--color-text-muted)', margin: '4px 0 0 0' }}>
-                {selectedRest.area} • {selectedRest.cuisines.join(', ')}
+                {selectedRest.cuisine}
               </p>
             </div>
             <span className="chip chip-success tabular-nums">
@@ -187,16 +198,11 @@ export const BrowseView: React.FC<{
           onChange={(e) => setCuisine(e.target.value)}
         >
           <option value="">All cuisines</option>
-          <option value="North Indian">North Indian</option>
-          <option value="South Indian">South Indian</option>
-          <option value="Biryani">Biryani</option>
-          <option value="Chinese">Chinese</option>
-          <option value="Italian">Italian</option>
-          <option value="Jain">Jain</option>
-          <option value="Street Food">Street Food</option>
-          <option value="Healthy">Healthy</option>
-          <option value="Desserts">Desserts</option>
-          <option value="Thai">Thai</option>
+          {CUISINES.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
         </select>
         <input
           type="number"
@@ -250,10 +256,10 @@ export const BrowseView: React.FC<{
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <h3 className="text-heading">{r.name}</h3>
-                    {!r.is_open && <span className="chip chip-danger">Closed ({r.opens_at}–{r.closes_at})</span>}
+                    {!r.is_open && <span className="chip chip-danger">Closed</span>}
                   </div>
                   <div className="text-small" style={{ color: 'var(--color-text-muted)', marginTop: 2 }}>
-                    {r.area} • {r.cuisines.join(', ')}
+                    {r.cuisine} • {r.open_hours}
                   </div>
                 </div>
 

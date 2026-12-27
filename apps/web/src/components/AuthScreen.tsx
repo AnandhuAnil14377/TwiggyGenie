@@ -4,7 +4,7 @@ import { api, ApiClientError } from '../api';
 import type { DietType, UserProfile } from '../types';
 
 const CITIES = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune'];
-const ALLERGEN_OPTIONS = ['peanuts', 'dairy', 'gluten', 'tree_nuts', 'soy', 'shellfish', 'sesame'];
+const ALLERGEN_OPTIONS = ['peanut', 'tree_nut', 'dairy', 'gluten', 'soy', 'egg', 'shellfish'];
 
 export const AuthScreen: React.FC<{
   onAuthenticated: (user: UserProfile, mcpToken: string) => void;
@@ -16,7 +16,7 @@ export const AuthScreen: React.FC<{
   const [city, setCity] = useState('Bengaluru');
   const [address, setAddress] = useState('100 Feet Road, Indiranagar, Bengaluru');
   const [diet, setDiet] = useState<DietType>('veg');
-  const [allergens, setAllergens] = useState<string[]>(['peanuts']);
+  const [allergens, setAllergens] = useState<string[]>(['peanut']);
   const [budget, setBudget] = useState(500);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,7 +63,7 @@ export const AuthScreen: React.FC<{
         password: 'demo-password-123',
         name: 'Aarav',
         diet: 'veg',
-        allergens: ['peanuts'],
+        allergens: ['peanut'],
         budget: 500,
         city: 'Bengaluru',
         address: '100 Feet Road, Indiranagar, Bengaluru',
@@ -272,7 +272,8 @@ export const AuthScreen: React.FC<{
                         className={`chip ${active ? 'chip-danger' : ''}`}
                         style={{ cursor: 'pointer', minHeight: 32 }}
                       >
-                        {active ? `✓ ${a}` : a}
+                        {active ? '✓ ' : ''}
+                        {a.replace('_', ' ')}
                       </button>
                     );
                   })}
