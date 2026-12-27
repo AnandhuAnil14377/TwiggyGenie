@@ -189,6 +189,7 @@ Measured on 2026-12-27 with `gemini-3.1-flash-lite` at commit `e43ae91`, using a
 
 | When | Tool | Used for |
 |---|---|---|
+| 21 Dec 2026 | Google Antigravity | The first version: monorepo, commerce API, guardrails, MCP server, web app and the first eval runner. |
 | 27 Dec 2026 | Claude Code (Claude Opus 5.6) | Moving to the official dataset, guardrail and agent fixes, group orders, live tracking, tests, the eval runner, deployment setup and docs. These commits carry a `Co-Authored-By: Claude` line. |
 | 27 Dec 2026 | Claude Code review agent | A separate review that found 10 issues, including a yes that could confirm an old preview. Nine were fixed and one is documented. |
 | In the app | Gemini (`gemini-3.1-flash-lite`) | Runs Genie, in the live app and in the evals. |
