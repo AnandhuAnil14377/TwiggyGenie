@@ -145,7 +145,7 @@ The targets are our own goals, not results. Report what the script measures.
 ## 11. Submission checklist
 
 - [ ] Public GitHub repo, created after the brief unlocked
-- [ ] Live web app and `/mcp` endpoint
+- [x] Live web app and `/mcp` endpoint
 - [x] README: setup, how to get a test token, eval results
 - [x] ARCHITECTURE.md
 - [x] Tests passing
