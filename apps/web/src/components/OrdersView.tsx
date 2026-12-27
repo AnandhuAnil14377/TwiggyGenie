@@ -27,7 +27,7 @@ export const OrderStatusStepper: React.FC<{ order: OrderDetail }> = ({ order }) 
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(5, 1fr)',
+          gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
           gap: 6,
         }}
       >
@@ -38,7 +38,7 @@ export const OrderStatusStepper: React.FC<{ order: OrderDetail }> = ({ order }) 
             <div
               key={stage.key}
               style={{
-                padding: '8px 6px',
+                padding: '8px 2px',
                 borderRadius: 8,
                 textAlign: 'center',
                 border: '1px solid',
@@ -52,7 +52,7 @@ export const OrderStatusStepper: React.FC<{ order: OrderDetail }> = ({ order }) 
                   : done
                   ? 'var(--color-success-bg)'
                   : 'var(--color-bg)',
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: current || done ? 600 : 400,
               }}
             >
