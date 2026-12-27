@@ -2,6 +2,10 @@
 
 Safe, multi-city AI food ordering platform built with an Express commerce backend, a remote **MCP v2 Streamable HTTP** server (`/mcp`), and the **Genie** React + Vercel AI SDK web agent.
 
+**Live app:** https://twiggy-genie-0tbp.onrender.com · **MCP endpoint:** `https://twiggy-genie-0tbp.onrender.com/mcp` ([get a token](#getting-a-test-bearer-token-for-mcp--evals))
+
+The app runs on free hosting, so the first request after a quiet period can take a minute.
+
 Related docs: [PRD](docs/PRD.md) · [Architecture](ARCHITECTURE.md) · [Design System](docs/DESIGN_SYSTEM.md) · [Agents Guide](AGENTS.md)
 
 ---
@@ -88,7 +92,9 @@ Response:
 
 `budget` is optional and defaults to 500 (rupees).
 
-Use `Authorization: Bearer tg_...` against `http://localhost:3001/mcp` in **MCP Inspector**, **Claude Desktop**, or **Cursor**.
+For the live app, use `https://twiggy-genie-0tbp.onrender.com` in place of `http://localhost:3001`.
+
+Use `Authorization: Bearer tg_...` against `/mcp` on the same address in **MCP Inspector**, **Claude Desktop**, or **Cursor**.
 
 ---
 
