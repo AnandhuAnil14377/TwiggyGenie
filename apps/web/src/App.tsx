@@ -21,8 +21,10 @@ import { ChatView } from './components/ChatView';
 import { OrdersView } from './components/OrdersView';
 import { ProfileView } from './components/ProfileView';
 import type {
+  CartResponse,
   CartView,
   ChatMessageItem,
+  GroupInfo,
   OrderDetail,
   OrderPreview,
   ToolTraceItem,
@@ -39,8 +41,10 @@ export function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
 
   const [cart, setCart] = useState<CartView | null>(null);
+  const [group, setGroup] = useState<GroupInfo | null>(null);
   const [preview, setPreview] = useState<OrderPreview | null>(null);
   const [orders, setOrders] = useState<OrderDetail[]>([]);
+  const [trackedOrderId, setTrackedOrderId] = useState<string | null>(null);
   const [ordersLoading, setOrdersLoading] = useState(false);
 
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
@@ -58,6 +62,50 @@ export function App() {
     setTimeout(() => setToast(null), 4000);
   };
 
+  const applyCart = (res: CartResponse) => {
+    setCart(res.cart);
+    setGroup(res.group);
+  };
+
+  // Live status of the newest active order, shown in both the chat and the Orders tab
+  const activeOrderId = orders.find((o) => o.status !== 'DELIVERED' && o.status !== 'CANCELLED')?.order_id;
+  useEffect(() => {
+    if (!activeOrderId) return;
+    setTrackedOrderId(activeOrderId);
+    const es = new EventSource(`/api/orders/${encodeURIComponent(activeOrderId)}/events`, { withCredentials: true });
+    es.onmessage = (ev) => handleOrderUpdated(JSON.parse(ev.data) as OrderDetail);
+    return () => es.close();
+  }, [activeOrderId]);
+
+  // While the cart is shared, pick up what friends add. Their change voids a preview made before it.
+  const cartVersion = cart?.version;
+  useEffect(() => {
+    if (!group) return;
+    const timer = setInterval(() => {
+      void api
+        .getCart()
+        .then((res) => {
+          applyCart(res);
+          if (res.cart.version !== cartVersion) setPreview(null);
+        })
+        .catch(() => {}); // the next tick tries again
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [group?.code, cartVersion]);
+
+  const handleShareCart = async () => {
+    try {
+      const { code } = await api.shareCart();
+      applyCart(await api.getCart());
+      await navigator.clipboard
+        .writeText(`${window.location.origin}/?group=${code}`)
+        .then(() => showToast('success', 'Group link copied. Send it to your friends.'))
+        .catch(() => showToast('success', 'Group link is ready in your cart.'));
+    } catch (err) {
+      showToast('error', err instanceof ApiClientError ? err.message : 'Could not share the cart.');
+    }
+  };
+
   const loadWorkspaceData = async () => {
     try {
       const [cartRes, ordersRes, chatRes] = await Promise.all([
@@ -65,7 +113,7 @@ export function App() {
         api.listOrders(),
         api.getChatHistory(),
       ]);
-      setCart(cartRes.cart);
+      applyCart(cartRes);
       setOrders(ordersRes.orders);
       setMessages(
         chatRes.messages.map((m) => ({
@@ -115,16 +163,18 @@ export function App() {
     setUser(null);
     setMcpToken(null);
     setCart(null);
+    setGroup(null);
     setPreview(null);
     setMessages([]);
     setOrders([]);
+    setTrackedOrderId(null);
   };
 
   const handleUpdateQty = async (dishId: string, qty: number, replaceCart = false) => {
     setCartBusy(true);
     try {
       const res = await api.updateCartItem(dishId, Math.max(0, qty), replaceCart);
-      setCart(res.cart);
+      applyCart(res);
       setPreview(null);
     } catch (err) {
       if (err instanceof ApiClientError && err.code === 'DIFFERENT_RESTAURANT') {
@@ -146,7 +196,7 @@ export function App() {
     setCartBusy(true);
     try {
       const res = await api.clearCart();
-      setCart(res.cart);
+      applyCart(res);
       setPreview(null);
     } finally {
       setCartBusy(false);
@@ -178,9 +228,10 @@ export function App() {
         setPreview(null);
         setMobileCartOpen(false);
         const [cartRes, ordersRes] = await Promise.all([api.getCart(), api.listOrders()]);
-        setCart(cartRes.cart);
+        applyCart(cartRes);
         setOrders(ordersRes.orders);
-        setTab('orders');
+        // In the chat, the live order card is already in view.
+        if (tab !== 'chat') setTab('orders');
         showToast('success', `Order placed! Estimated delivery in ~${res.order.eta_minutes} min.`);
       }
     } catch (err) {
@@ -237,14 +288,14 @@ export function App() {
           );
           // Refresh cart whenever a cart or order tool runs
           if (ev.name === 'add_to_cart' || ev.name === 'place_order' || ev.name === 'view_cart') {
-            void api.getCart().then((r) => setCart(r.cart));
+            void api.getCart().then((r) => applyCart(r));
           }
         } else if (ev.type === 'preview') {
           setPreview(ev.preview as OrderPreview);
         } else if (ev.type === 'order') {
           setPreview(null);
           void Promise.all([api.getCart(), api.listOrders()]).then(([c, o]) => {
-            setCart(c.cart);
+            applyCart(c);
             setOrders(o.orders);
           });
           showToast('success', 'Order placed via Genie!');
@@ -391,6 +442,7 @@ export function App() {
               messages={messages}
               streaming={streaming}
               preview={preview}
+              liveOrder={orders.find((o) => o.order_id === trackedOrderId) ?? null}
               onSendMessage={handleSendMessage}
               onResetChat={handleResetChat}
               onConfirmOrder={handleConfirmOrder}
@@ -420,7 +472,7 @@ export function App() {
               mcpToken={mcpToken}
               onUserUpdated={(u) => {
                 setUser(u);
-                void api.getCart().then((r) => setCart(r.cart));
+                void api.getCart().then((r) => applyCart(r));
               }}
               onTokenMinted={setMcpToken}
               onSuccess={(m) => showToast('success', m)}
@@ -434,9 +486,11 @@ export function App() {
           <CartPanel
             cart={cart}
             preview={preview}
+            group={group}
             busy={cartBusy}
             onUpdateQty={(id, q) => void handleUpdateQty(id, q)}
             onClearCart={() => void handleClearCart()}
+            onShareCart={() => void handleShareCart()}
             onPreviewOrder={() => void handlePreviewOrder()}
             onConfirmOrder={(id) => void handleConfirmOrder(id)}
             onCancelPreview={() => setPreview(null)}
@@ -474,9 +528,11 @@ export function App() {
             <CartPanel
               cart={cart}
               preview={preview}
+              group={group}
               busy={cartBusy}
               onUpdateQty={(id, q) => void handleUpdateQty(id, q)}
               onClearCart={() => void handleClearCart()}
+              onShareCart={() => void handleShareCart()}
               onPreviewOrder={() => void handlePreviewOrder()}
               onConfirmOrder={(id) => void handleConfirmOrder(id)}
               onCancelPreview={() => setPreview(null)}

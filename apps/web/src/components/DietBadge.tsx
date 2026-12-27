@@ -1,5 +1,4 @@
 import React from 'react';
-import type { SpiceLevel } from '../types';
 
 export const DietBadge: React.FC<{
   veg: boolean;
@@ -50,14 +49,14 @@ export const DietBadge: React.FC<{
   );
 };
 
-export const SpiceBadge: React.FC<{ spice: SpiceLevel }> = ({ spice }) => {
-  const label = spice === 'mild' ? 'Mild' : spice === 'medium' ? 'Medium' : 'Hot';
+export const SpiceBadge: React.FC<{ spice: number }> = ({ spice }) => {
+  const label = spice === 0 ? 'Not spicy' : spice === 1 ? 'Mild' : spice <= 3 ? 'Medium' : 'Hot';
   return (
     <span
-      className={`chip ${spice === 'hot' ? 'chip-warning' : ''}`}
-      aria-label={`Spice level: ${label}`}
+      className={`chip tabular-nums ${spice >= 4 ? 'chip-warning' : ''}`}
+      aria-label={`Spice level: ${label}, ${spice} out of 5`}
     >
-      {label}
+      {label} {spice}/5
     </span>
   );
 };

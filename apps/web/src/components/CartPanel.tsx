@@ -1,23 +1,27 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Clock, Minus, Plus, ShoppingBag, Trash2 } from 'lucide-react';
-import type { CartView, OrderPreview } from '../types';
+import { AlertTriangle, Clock, Minus, Plus, ShoppingBag, Trash2, Users } from 'lucide-react';
+import type { CartView, GroupInfo, OrderPreview } from '../types';
 import { DietBadge } from './DietBadge';
 
 export const CartPanel: React.FC<{
   cart: CartView | null;
   preview: OrderPreview | null;
+  group: GroupInfo | null;
   busy: boolean;
   onUpdateQty: (dishId: string, qty: number) => void;
   onClearCart: () => void;
+  onShareCart: () => void;
   onPreviewOrder: () => void;
   onConfirmOrder: (confirmationId: string) => void;
   onCancelPreview: () => void;
 }> = ({
   cart,
   preview,
+  group,
   busy,
   onUpdateQty,
   onClearCart,
+  onShareCart,
   onPreviewOrder,
   onConfirmOrder,
   onCancelPreview,
@@ -175,6 +179,7 @@ export const CartPanel: React.FC<{
                 </div>
                 <div className="text-caption tabular-nums" style={{ color: 'var(--color-text-muted)', marginTop: 2 }}>
                   ₹{item.unit_price_inr} × {item.quantity} = ₹{item.line_total_inr}
+                  {group?.added_by[item.dish_id] && ` • with ${group.added_by[item.dish_id]}`}
                 </div>
               </div>
 
@@ -233,6 +238,23 @@ export const CartPanel: React.FC<{
             <span>Total</span>
             <span className="tabular-nums">₹{totalInr}</span>
           </div>
+
+          {group ? (
+            <label className="text-caption" style={{ color: 'var(--color-text-muted)' }}>
+              Group link: friends can add dishes, only you can order
+              <input
+                className="input"
+                style={{ marginTop: 4 }}
+                readOnly
+                value={`${window.location.origin}/?group=${group.code}`}
+                onFocus={(e) => e.target.select()}
+              />
+            </label>
+          ) : (
+            <button type="button" className="btn btn-secondary" onClick={onShareCart} disabled={busy}>
+              <Users size={16} /> Order with friends
+            </button>
+          )}
 
           {!preview && (
             <button

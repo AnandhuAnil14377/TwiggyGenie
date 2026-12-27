@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { CheckCircle2, Clock, Package, XCircle } from 'lucide-react';
 import { api, ApiClientError } from '../api';
 import type { OrderDetail, OrderStatus } from '../types';
@@ -79,30 +79,6 @@ export const OrdersView: React.FC<{
   onSuccess: (msg: string) => void;
 }> = ({ orders, loading, onOrderUpdated, onError, onSuccess }) => {
   const [cancellingId, setCancellingId] = useState<string | null>(null);
-
-  // Subscribe to live SSE updates for the latest active order
-  const activeOrder = orders.find(
-    (o) => o.status !== 'DELIVERED' && o.status !== 'CANCELLED'
-  );
-
-  useEffect(() => {
-    if (!activeOrder) return;
-    const es = new EventSource(`/api/orders/${encodeURIComponent(activeOrder.order_id)}/events`, {
-      withCredentials: true,
-    });
-    es.onmessage = (ev) => {
-      try {
-        const updated = JSON.parse(ev.data) as OrderDetail;
-        onOrderUpdated(updated);
-      } catch {
-        // ignore parse error
-      }
-    };
-    return () => {
-      es.close();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeOrder?.order_id]);
 
   const handleCancel = async (orderId: string) => {
     setCancellingId(orderId);

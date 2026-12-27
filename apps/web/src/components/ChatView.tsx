@@ -13,12 +13,13 @@ import {
   VolumeX,
   XCircle,
 } from 'lucide-react';
-import type { ChatMessageItem, OrderPreview, ToolTraceItem } from '../types';
+import type { ChatMessageItem, OrderDetail, OrderPreview, ToolTraceItem } from '../types';
+import { OrderStatusStepper } from './OrdersView';
 
 const EXAMPLE_PROMPTS = [
   'Order something spicy under ₹300 that arrives in 35 minutes',
   'Show me top-rated veg dishes near me',
-  'Order Masala Dosa and Filter Coffee under ₹250',
+  'Kuch teekha order karo, ₹300 ke andar',
 ];
 
 const ToolTraceRow: React.FC<{ item: ToolTraceItem }> = ({ item }) => {
@@ -70,6 +71,7 @@ export const ChatView: React.FC<{
   messages: ChatMessageItem[];
   streaming: boolean;
   preview: OrderPreview | null;
+  liveOrder: OrderDetail | null;
   onSendMessage: (text: string) => void;
   onResetChat: () => void;
   onConfirmOrder: (confirmationId: string) => void;
@@ -78,6 +80,7 @@ export const ChatView: React.FC<{
   messages,
   streaming,
   preview,
+  liveOrder,
   onSendMessage,
   onResetChat,
   onConfirmOrder,
@@ -87,11 +90,12 @@ export const ChatView: React.FC<{
   const [voiceSpeak, setVoiceSpeak] = useState(false);
   const [listening, setListening] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const recognitionRef = useRef<{ stop: () => void } | null>(null);
   const lastSpokenIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
-  }, [messages]);
+  }, [messages, preview, liveOrder?.order_id]);
 
   // Bonus: optional voice output for completed Genie replies
   useEffect(() => {
@@ -115,6 +119,10 @@ export const ChatView: React.FC<{
   };
 
   const toggleVoiceInput = () => {
+    if (listening) {
+      recognitionRef.current?.stop();
+      return;
+    }
     const SpeechRec =
       (window as unknown as { SpeechRecognition?: new () => unknown; webkitSpeechRecognition?: new () => unknown })
         .SpeechRecognition ??
@@ -128,7 +136,9 @@ export const ChatView: React.FC<{
       onend: () => void;
       onerror: () => void;
       start: () => void;
+      stop: () => void;
     };
+    recognitionRef.current = rec;
     rec.lang = 'en-IN';
     rec.interimResults = false;
     setListening(true);
@@ -248,6 +258,16 @@ export const ChatView: React.FC<{
               </div>
             </div>
           ))
+        )}
+
+        {liveOrder && (
+          <div className="card" style={{ maxWidth: 520, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontWeight: 700 }}>
+              <span>Live order • {liveOrder.restaurant_name}</span>
+              <span className="tabular-nums">₹{liveOrder.total_inr}</span>
+            </div>
+            <OrderStatusStepper order={liveOrder} />
+          </div>
         )}
 
         {preview && !streaming && (

@@ -4,7 +4,7 @@ import { api, ApiClientError } from '../api';
 import type { DietType, UserProfile } from '../types';
 
 const CITIES = ['Bengaluru', 'Mumbai', 'Delhi', 'Hyderabad', 'Chennai', 'Pune'];
-const ALLERGEN_OPTIONS = ['peanuts', 'dairy', 'gluten', 'tree_nuts', 'soy', 'shellfish', 'sesame'];
+const ALLERGEN_OPTIONS = ['peanut', 'tree_nut', 'dairy', 'gluten', 'soy', 'egg', 'shellfish'];
 
 export const ProfileView: React.FC<{
   user: UserProfile;

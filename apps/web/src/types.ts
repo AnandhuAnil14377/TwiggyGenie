@@ -1,5 +1,4 @@
 export type DietType = 'veg' | 'jain' | 'eggetarian' | 'nonveg';
-export type SpiceLevel = 'mild' | 'medium' | 'hot';
 export type OrderStatus =
   | 'PLACED'
   | 'ACCEPTED'
@@ -31,7 +30,7 @@ export interface Dish {
   veg: boolean;
   contains_egg: boolean;
   jain_friendly: boolean;
-  spice_level: SpiceLevel;
+  spice_level: number; // 0 (none) to 5 (hottest)
   allergens: string[];
   prep_minutes: number;
   eta_minutes: number;
@@ -42,12 +41,10 @@ export interface Restaurant {
   id: string;
   name: string;
   city: string;
-  area: string;
-  cuisines: string[];
+  cuisine: string;
   rating: number;
   is_open: boolean;
-  opens_at: string;
-  closes_at: string;
+  open_hours: string;
   travel_minutes: number;
   eta_minutes: number;
   matching_dishes: Dish[];
@@ -62,7 +59,7 @@ export interface CartItem {
   veg: boolean;
   contains_egg: boolean;
   jain_friendly: boolean;
-  spice_level: SpiceLevel;
+  spice_level: number; // 0 (none) to 5 (hottest)
   allergens: string[];
   prep_minutes: number;
 }
@@ -83,6 +80,27 @@ export interface CartView {
   budget_inr: number;
   eta_minutes: number | null;
   warnings: string[];
+}
+
+/** Set while the cart is shared; `added_by` maps a dish id to the friends who added it. */
+export interface GroupInfo {
+  code: string;
+  added_by: Record<string, string>;
+}
+
+export interface CartResponse {
+  cart: CartView;
+  group: GroupInfo | null;
+}
+
+export interface GroupOrder {
+  host_name: string;
+  restaurant: { name: string; cuisine: string; is_open: boolean };
+  items: Array<{ dish_id: string; name: string; quantity: number; line_total_inr: number; added_by: string | null }>;
+  total_inr: number;
+  menu: Array<
+    Pick<Dish, 'id' | 'name' | 'price_inr' | 'veg' | 'contains_egg' | 'jain_friendly' | 'spice_level' | 'allergens'>
+  >;
 }
 
 export interface OrderPreview {
