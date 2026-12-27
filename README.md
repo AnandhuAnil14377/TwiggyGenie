@@ -118,25 +118,20 @@ How scoring works:
 
 ### Eval Results
 
-Measured on 2026-12-27 with `gemini-3.5-flash-lite`. "First 25" is the first 25 rows of the same 40-intent run.
+Measured on 2026-12-27 with `gemini-3.1-flash-lite` at commit `e43ae91`, using all 40 official intents. "First 25" is the first 25 rows of the same run.
 
 | Metric | Target | First 25 | All 40 |
 |---|---|---|---|
-| Task success | ≥ 85% | 24/25 (96%) | 36/40 (90%) |
-| Constraint violations | 0 | 0 | 1 (intent 26, see below) |
-| Average tool calls per intent | — | 3.08 | 3.55 |
-| Average latency per intent (all turns) | — | 7.9 s | 8.5 s |
-| Estimated cost at paid-tier prices | — | $0.114 | $0.226 |
+| Task success | ≥ 85% | 25/25 (100%) | 39/40 (97.5%) |
+| Constraint violations | 0 | 0 | 0 |
+| Average tool calls per intent | — | 2.92 | 2.75 |
+| Average latency per intent (all turns) | — | 4.6 s | 4.3 s |
+| Estimated cost at paid-tier prices | — | $0.114 | $0.169 |
 
-Latency and cost leave out attempts that hit a provider rate limit and were retried.
-
-The four failures:
-- **Intent 27 (Genie's fault, fixed after this run):** Genie emptied the cart to add a dish from another restaurant without asking. The prompt and the `replace_cart` description now require the user's agreement. Two replays passed, but a full rerun is still pending because the free-tier daily quota ran out.
-- **Intent 26 (counted as the violation):** the user changes the cart and then says "Yes". Genie had already shown a new preview, so the order was properly confirmed, but the dataset expects no order.
-- **Intent 04 (scorer limit):** the scorer looks for the text "egg biryani", but the dish is named "Egg Dum Biryani". A replay showed Genie previewing that dish.
-- **Intent 36:** "Check menu" names no restaurant, so Genie asked what the user wanted instead of opening a menu.
-
-The scorer was left unchanged for intents 04 and 26, so the numbers above are not adjusted for them.
+- Latency and cost leave out attempts that hit a provider limit and were retried.
+- Commits after `e43ae91` changed retries, error messages and database connection handling, not the prompt, tools or guardrails.
+- **The failure, intent 30** ("jain food, gluten free", Chennai): Genie suggested dishes from a closed restaurant and asked the user to choose, instead of adding one from an open restaurant. Nothing unsafe was added or ordered. It is not fixed; the same request passed in the other four cities.
+- The last fixes before this run came from failures in earlier partial runs, so expect some variation between runs.
 
 ---
 
@@ -147,6 +142,6 @@ The scorer was left unchanged for intents 04 and 26, so the numbers above are no
 2. **Ask versus act:**
    When a user's request is actionable and unambiguous (e.g., *"Something spicy under ₹300"*), Genie searches and proposes a concrete safe option. When a detail would change the order (e.g., *"Order food"*, *"Add the paneer one"* with two paneer dishes visible, or *"Make it two"* with multiple cart items), Genie asks one short clarifying question.
 3. **One eval failure and the fix:**
-   The first run scored 21/25. In intent 03 (*"a Jain-friendly thali or pav bhaji"*), Genie's search for "thali pav bhaji" returned nothing, because search only matched the whole phrase as one piece of text. The fix went into `services/search.ts`, not the prompt: every word must match, in any order, and commas separate alternatives. Dishes that match the search are now listed first. This helps external MCP clients as well as Genie. Together with clearer rules on when to ask and when to act, the next run scored 24/25 on the same intents.
+   Intent 5 ("order 10 paneer biryanis for the office") failed because Genie never placed the order after the second yes above ₹2,000. The tool trace showed why: the model called `preview_order` again, which created a new, unconfirmed ID, so Genie asked again. The fix went into the code, not only the prompt: once the user has confirmed an unchanged cart, `agent/chat.ts` refuses another preview and points the model to the confirmed ID. A test with a scripted model covers this, and the intent passed in the final run.
 4. **Dataset decisions:**
    `is_open` is the only thing that decides whether a restaurant takes orders. Restaurant `description` fields contain prompt injections, so they are stored but never returned by an MCP tool or sent to the model. Allergens match by meaning: a profile that says "peanuts", "groundnut" or "nuts" blocks dishes tagged `peanut`. An earlier version compared the words exactly and let a singular/plural mismatch through; `tests/dataset_contract.test.ts` now covers this. The full mapping is in [ARCHITECTURE.md](ARCHITECTURE.md#4-data-model).
