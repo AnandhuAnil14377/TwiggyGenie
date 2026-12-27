@@ -19,6 +19,7 @@ import {
   approveConfirmationHuman,
   getLatestPendingConfirmation,
   isConfirmationHumanApproved,
+  voidPendingConfirmations,
 } from '../services/order.js';
 
 export interface ToolTraceEntry {
@@ -170,7 +171,7 @@ ${
 }
 ${
   requiresRePreviewNote
-    ? '\nIMPORTANT: The cart changed after the last preview. You MUST call preview_order again and ask for confirmation before placing an order.'
+    ? '\nIMPORTANT: The user said yes, but there is no preview of the current cart. If they are answering a question you asked, do that. If they want to order, call preview_order again and ask for a yes.'
     : ''
 }
 
@@ -181,7 +182,7 @@ How to work:
 - Otherwise act, even when the request is broad (a cuisine, a meal, a diet or a mood is enough to go on): pick the single best dish from an open restaurant within the budget, add it and preview it in this same turn, then mention one or two alternatives in a few words. The user still has to confirm, so this is safe. Never end your turn with a list of options unless the user asked to see or choose from options.
 - Order one portion per person when the user says how many people are eating.
 - Spice level runs from 0 (none) to 5 (hottest). "Spicy" means 4 or 5, "mild" means 0 or 1.
-- If the exact dish is not sold in the user's city, is unsafe for them, or a named restaurant does not exist, say so plainly and suggest one or two safe options you found. Do not add a different dish until they agree. A positive excluded_count means matching dishes were left out because of their allergens or diet.
+- If the exact dish is not sold in the user's city, is unsafe for them, or a named restaurant does not exist, say so plainly and suggest one or two safe options. Search first, and only name dishes the tools returned. Do not add a different dish until they agree. A positive excluded_count means matching dishes were left out because of their allergens or diet.
 - For changes like "make it two" or "swap the paneer for something less spicy", call view_cart first, then inspect menu/update cart.
 - A cart holds one restaurant. If the user wants a dish from another one, keep the cart, tell them what would be removed, and ask whether to replace it. Use replace_cart only after they agree to lose those items.
 - After building a cart, call preview_order, show items, total (₹) and ETA (minutes), and ask for a yes.
@@ -229,8 +230,12 @@ export async function runAgentTurn(params: {
   // 2. Check confirmation gate against current cart hash
   let unlockedConfirmationId: string | null = null;
   let requiresRePreviewNote = false;
+  const saidYes = isAffirmativeConfirmation(params.message);
+  // Any other message moves the conversation on, so a later yes may answer a different question.
+  if (!saidYes) await voidPendingConfirmations(params.user.id);
   const pendingConf = await getLatestPendingConfirmation(params.user.id);
 
+  if (saidYes && !pendingConf && currentCart.items.length > 0) requiresRePreviewNote = true;
   if (pendingConf && currentCart.restaurant && currentCart.items.length > 0) {
     const currentHash = computeCartHash({
       userId: params.user.id,
@@ -245,11 +250,11 @@ export async function runAgentTurn(params: {
 
     if (currentHash === pendingConf.cartHash) {
       // The yes must be this message: an approval left unused by an earlier turn does not carry over.
-      if (isAffirmativeConfirmation(params.message)) {
+      if (saidYes) {
         await approveConfirmationHuman(params.user.id, pendingConf.id);
         unlockedConfirmationId = pendingConf.id;
       }
-    } else if (isAffirmativeConfirmation(params.message)) {
+    } else if (saidYes) {
       requiresRePreviewNote = true;
     }
   }

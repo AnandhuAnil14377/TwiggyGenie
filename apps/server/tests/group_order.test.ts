@@ -54,9 +54,13 @@ describe('Group orders by shared link', () => {
     const { code } = await hostWithLink(['tree_nut']);
     const menu = await db.select().from(dishes).where(eq(dishes.restaurantId, 'R001'));
     const unsafe = menu.find((d) => d.allergens!.includes('tree_nut'))!;
-    expect((await add(code, unsafe.id)).body.error.code).toBe('ALLERGEN_CONFLICT');
-    const meat = menu.find((d) => !d.veg)!;
-    expect((await add(code, meat.id)).body.error.code).toBe('DIET_CONFLICT');
+    // Refused, but without telling the friend what the host is allergic to or eats.
+    const refusals = [(await add(code, unsafe.id)).body, (await add(code, menu.find((d) => !d.veg)!.id)).body];
+    for (const { error } of refusals) {
+      expect(error.code).toBe('DISH_UNAVAILABLE');
+      expect(JSON.stringify(error)).not.toMatch(/allerg|tree_nut|diet|vegetarian/i);
+    }
+    expect(refusals[0]).toEqual(refusals[1]);
     const [elsewhere] = await db
       .select({ id: dishes.id })
       .from(dishes)

@@ -254,6 +254,7 @@ export function createTwiggyMcpServer(userId: string): McpServer {
           .describe('Optional budget override in INR for this order (e.g. 600 for ₹600)'),
       }),
       outputSchema: z.object({
+        cart_version: z.number(),
         confirmation_id: z.string(),
         stage: z.number(),
         restaurant: z.object({ id: z.string(), name: z.string() }),

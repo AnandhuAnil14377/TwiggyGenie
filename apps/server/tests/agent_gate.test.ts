@@ -102,6 +102,16 @@ describe('Genie confirmation gate against a misbehaving model', () => {
     expect(names).not.toContain('place_order');
   });
 
+  it('does not let a yes to a later question approve an earlier preview', async () => {
+    const t = await setup(9000, () => 1);
+    const { confirmation_id } = await previewOrder(t.user.id);
+    gemini.script([{ text: 'That is from another restaurant. Replace your cart?' }]);
+    await t.turn('add a chocolate brownie');
+    gemini.script([call('place_order', { confirmation_id }), { text: 'Okay.' }]);
+    await t.turn('yes').catch(() => {}); // the tool is not offered, so the call itself may fail
+    expect(await t.placed()).toHaveLength(0);
+  });
+
   it('only treats a message as a yes when nothing else is being asked', () => {
     for (const m of ['Yes, place it.', 'ok go ahead', 'yes please confirm my order', 'haan ji kar do']) {
       expect(isAffirmativeConfirmation(m), m).toBe(true);

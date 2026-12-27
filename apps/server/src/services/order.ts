@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, isNull } from 'drizzle-orm';
 import { db } from '../db/index.js';
 import {
   cartItems,
@@ -26,6 +26,8 @@ import {
 } from './guardrails.js';
 
 export interface PreviewOrderResult {
+  /** Cart version this preview was made for; a newer cart makes it stale. */
+  cart_version: number;
   confirmation_id: string;
   stage: number;
   restaurant: {
@@ -142,6 +144,7 @@ export async function previewOrder(
   }
 
   return {
+    cart_version: cart.version,
     confirmation_id: conf.id,
     stage: 1,
     restaurant: {
@@ -213,6 +216,14 @@ export async function getLatestPendingConfirmation(userId: string) {
   return conf;
 }
 
+/** Drops every unused preview, so a later yes cannot confirm it. */
+export async function voidPendingConfirmations(userId: string): Promise<void> {
+  await db
+    .update(confirmations)
+    .set({ usedAt: new Date() })
+    .where(and(eq(confirmations.userId, userId), isNull(confirmations.usedAt)));
+}
+
 export type PlaceOrderOutcome =
   | {
       kind: 'placed';
@@ -278,7 +289,7 @@ export async function placeOrder(
     const [user] = await tx.select().from(users).where(eq(users.id, userId)).limit(1);
     if (!user) throw new TwiggyError('NOT_FOUND', 'User not found.', 404);
 
-    const [cart] = await tx.select().from(carts).where(eq(carts.userId, userId)).limit(1);
+    const [cart] = await tx.select().from(carts).where(eq(carts.userId, userId)).limit(1).for('update');
     if (!cart || !cart.restaurantId) {
       throw new TwiggyError('EMPTY_CART', 'Your cart is empty.', 400);
     }

@@ -16,6 +16,7 @@ import {
   placeOrder,
   previewOrder,
   trackOrder,
+  voidPendingConfirmations,
 } from '../services/order.js';
 import { addGroupItem, createGroupLink, getGroupInfo, viewGroup } from '../services/group.js';
 import { getMenu, searchRestaurants } from '../services/search.js';
@@ -77,7 +78,9 @@ export function createApiRouter(): Router {
 
   const authLimiter = createRateLimiter(30);
   const evalLimiter = createRateLimiter(120);
-  const groupLimiter = createRateLimiter(60);
+  // Friends often share one network, and each open page refreshes 12 times a minute.
+  const groupViewLimiter = createRateLimiter(300);
+  const groupAddLimiter = createRateLimiter(60);
 
   // Auth routes
   router.post('/auth/signup', authLimiter, async (req, res, next) => {
@@ -241,7 +244,7 @@ export function createApiRouter(): Router {
     }
   });
 
-  router.get('/group/:code', groupLimiter, async (req, res, next) => {
+  router.get('/group/:code', groupViewLimiter, async (req, res, next) => {
     try {
       res.json(await viewGroup(String(req.params.code)));
     } catch (err) {
@@ -249,7 +252,7 @@ export function createApiRouter(): Router {
     }
   });
 
-  router.post('/group/:code/items', groupLimiter, async (req, res, next) => {
+  router.post('/group/:code/items', groupAddLimiter, async (req, res, next) => {
     try {
       const body = GroupItemSchema.parse(req.body);
       res.json(await addGroupItem(String(req.params.code), body));
@@ -266,6 +269,15 @@ export function createApiRouter(): Router {
         .parse(req.body ?? {});
       const preview = await previewOrder(req.currentUser!.id, body);
       res.json({ preview });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/orders/preview', requireWebAuth, async (req, res, next) => {
+    try {
+      await voidPendingConfirmations(req.currentUser!.id);
+      res.json({ ok: true });
     } catch (err) {
       next(err);
     }

@@ -144,8 +144,8 @@ export async function viewCart(userId: string): Promise<CartView> {
     };
   });
 
-  for (const a of user.allergens.filter((x) => allergenTags(x).length === 0)) {
-    warnings.push(`Our menus don't track ${a}. Check with the restaurant before ordering.`);
+  for (const a of user.allergens.flatMap((x) => x.split(/[,;/&]/)).filter((x) => x.trim() && allergenTags(x).length === 0)) {
+    warnings.push(`Our menus don't track ${sanitizeCatalogText(a, 40)}. Check with the restaurant before ordering.`);
   }
 
   const isOpen = rest?.isOpen ?? false;
@@ -207,7 +207,7 @@ export async function addToCart(
     if (!user) throw new TwiggyError('NOT_FOUND', 'User not found.', 404);
 
     // Ensure cart row exists
-    let [cart] = await tx.select().from(carts).where(eq(carts.userId, userId)).limit(1);
+    let [cart] = await tx.select().from(carts).where(eq(carts.userId, userId)).limit(1).for('update');
     if (!cart) {
       const [inserted] = await tx
         .insert(carts)
@@ -311,11 +311,13 @@ export async function addToCart(
 }
 
 export async function clearCart(userId: string): Promise<void> {
-  const [cart] = await db.select().from(carts).where(eq(carts.userId, userId)).limit(1);
-  if (!cart) return;
-  await db.delete(cartItems).where(eq(cartItems.cartId, cart.id));
-  await db
-    .update(carts)
-    .set({ restaurantId: null, shareCode: null, version: cart.version + 1, updatedAt: new Date() })
-    .where(eq(carts.id, cart.id));
+  await db.transaction(async (tx) => {
+    const [cart] = await tx.select().from(carts).where(eq(carts.userId, userId)).limit(1).for('update');
+    if (!cart) return;
+    await tx.delete(cartItems).where(eq(cartItems.cartId, cart.id));
+    await tx
+      .update(carts)
+      .set({ restaurantId: null, shareCode: null, version: cart.version + 1, updatedAt: new Date() })
+      .where(eq(carts.id, cart.id));
+  });
 }

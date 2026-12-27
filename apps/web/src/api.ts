@@ -148,6 +148,10 @@ export const api = {
     });
   },
 
+  cancelPreview() {
+    return requestJson<{ ok: boolean }>('/api/orders/preview', { method: 'DELETE' });
+  },
+
   confirmOrder(confirmation_id: string) {
     return requestJson<{
       order?: { order_id: string; status: string; total_inr: number; eta_minutes: number };

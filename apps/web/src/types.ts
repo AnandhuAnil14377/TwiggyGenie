@@ -104,6 +104,8 @@ export interface GroupOrder {
 }
 
 export interface OrderPreview {
+  /** Missing on the second confirmation above ₹2,000. */
+  cart_version?: number;
   confirmation_id: string;
   stage: number;
   restaurant: { id: string; name: string };

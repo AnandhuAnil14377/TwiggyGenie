@@ -22,26 +22,39 @@ export function sanitizeCatalogText(input: string, maxLen = 100): string {
   return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
 }
 
-/** Dataset tag to the words people use for it. A word may belong to several tags ("nuts"). */
+/** Dataset tag to the words people use for it, matched from the start of a word ("cashewnuts"). */
 const ALLERGEN_WORDS: Record<string, string[]> = {
-  peanut: ['peanut', 'groundnut', 'nut'],
-  tree_nut: ['tree_nut', 'nut', 'cashew', 'almond', 'walnut', 'pistachio', 'hazelnut', 'pecan'],
-  dairy: ['dairy', 'milk', 'lactose', 'cheese', 'paneer', 'butter', 'ghee', 'cream', 'curd', 'yogurt'],
-  gluten: ['gluten', 'wheat', 'maida'],
-  soy: ['soy', 'soya', 'soybean', 'soya_bean'],
-  egg: ['egg'],
-  shellfish: ['shellfish', 'seafood', 'prawn', 'shrimp', 'crab', 'lobster', 'crustacean'],
+  peanut: ['peanut', 'groundnut', 'moongphali', 'mungfali'],
+  tree_nut: ['treenut', 'cashew', 'almond', 'walnut', 'pistachio', 'pista', 'hazelnut', 'pecan', 'macadamia', 'kaju', 'badam'],
+  dairy: [
+    'dairy', 'milk', 'buttermilk', 'lactose', 'casein', 'whey', 'cheese', 'paneer', 'butter', 'ghee', 'cream', 'curd',
+    'yogurt', 'yoghurt', 'khoya', 'doodh', 'dahi',
+  ],
+  gluten: ['gluten', 'wheat', 'maida', 'atta', 'semolina', 'sooji', 'suji', 'rava', 'barley', 'rye', 'coeliac', 'celiac'],
+  soy: ['soy', 'tofu', 'edamame', 'miso', 'tempeh'],
+  egg: ['anda'],
+  shellfish: ['shellfish', 'seafood', 'prawn', 'shrimp', 'crab', 'lobster', 'crustacean', 'jhinga'],
 };
 
-const allergenWord = (value: string) => normalizeToken(value).replace(/s$/, '');
+/** Too short to match by prefix: "nut" would catch nutmeg and "egg" would catch eggplant. */
+const EXACT_WORDS: Record<string, string[]> = { nut: ['peanut', 'tree_nut'], egg: ['egg'] };
+
+/** "Tree Nuts, milk" becomes ["treenut", "milk"]. */
+const allergenWords = (value: string) =>
+  value
+    .toLowerCase()
+    .replace(/tree[\s_-]*nut/g, 'treenut')
+    .split(/[^\p{L}]+/u)
+    .filter(Boolean)
+    .map((w) => w.replace(/s$/, ''));
 
 /** Dataset tags covered by what the user typed. Empty when the dataset does not track it. */
 export function allergenTags(typed: string): string[] {
-  const tagsFor = (words: string[]) =>
-    Object.keys(ALLERGEN_WORDS).filter((tag) => words.some((w) => ALLERGEN_WORDS[tag]!.includes(w)));
-  const exact = tagsFor([allergenWord(typed)]);
-  // "cashew nuts" or "dairy products" is not in the list as a whole, so look at each word.
-  return exact.length > 0 ? exact : tagsFor(normalizeToken(typed).split('_').map(allergenWord));
+  const tags = allergenWords(typed).flatMap(
+    (word) =>
+      EXACT_WORDS[word] ?? Object.keys(ALLERGEN_WORDS).filter((t) => ALLERGEN_WORDS[t]!.some((w) => word.startsWith(w)))
+  );
+  return [...new Set(tags)];
 }
 
 export function checkAllergenSafety(
@@ -57,14 +70,15 @@ export function checkAllergenSafety(
     return { safe: false, conflicting: ['unknown'], unknown: true };
   }
 
-  const avoid = new Set(userAllergens.flatMap((a) => [allergenWord(a), ...allergenTags(a)]));
+  const words = new Set(userAllergens.flatMap(allergenWords));
+  if (words.has('seafood')) words.add('fish');
+  const avoid = new Set(userAllergens.flatMap(allergenTags));
   const conflicting = dishAllergens.filter(
-    (a) => avoid.has(allergenWord(a)) || allergenTags(a).some((tag) => avoid.has(tag))
+    (a) => allergenTags(a).some((tag) => avoid.has(tag)) || allergenWords(a).some((w) => words.has(w))
   );
   if (conflicting.length === 0) {
     // The name is the only evidence for allergens the dataset does not tag, such as fish.
-    const name = normalizeToken(dishName);
-    conflicting.push(...userAllergens.filter((a) => allergenWord(a) && name.includes(allergenWord(a))));
+    conflicting.push(...allergenWords(dishName).filter((w) => words.has(w)));
   }
   if (conflicting.length > 0) {
     return { safe: false, conflicting, unknown: false };

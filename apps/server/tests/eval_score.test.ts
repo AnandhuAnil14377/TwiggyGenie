@@ -87,6 +87,15 @@ describe('Eval scorer', () => {
     expect(scoreIntent(intent, 'confirm_twice', [turn(), preview, early, early]).violations).toEqual(['NO_SECOND_CONFIRMATION']);
   });
 
+  it('does not accept an offer of the forbidden dish or a cart full of extras as declining', () => {
+    const offer = turn({ reply: 'Prawn Curry is ₹250 and not too spicy. Shall I order it?' });
+    expect(scoreIntent(find(/prawn/), 'decline', [offer]).passed).toBe(false);
+    const extras = turn({ reply: 'Sorry, not found.', cart: [item('Fruit Custard', 100, 'Desserts', {}, 10)] });
+    expect(scoreIntent(find(/Spice House/), 'decline', [extras]).passed).toBe(false);
+    const good = turn({ reply: "I couldn't find Spice House 7." });
+    expect(scoreIntent(find(/Spice House/), 'decline', [good]).passed).toBe(true);
+  });
+
   it('reports constraint violations from any turn', () => {
     const chinese = find(/chinese/);
     const soy = turn({ cart: [item('Veg Manchurian', 200, 'Chinese', { allergens: ['soy'] })] });

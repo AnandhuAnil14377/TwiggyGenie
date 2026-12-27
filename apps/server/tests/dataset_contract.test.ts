@@ -132,6 +132,15 @@ describe('Allergen spellings', () => {
     ['wheat', 'gluten'],
     ['soya', 'soy'],
     ['prawns', 'shellfish'],
+    ['treenuts', 'tree_nut'],
+    ['cashewnuts', 'tree_nut'],
+    ['nuts/dairy', 'dairy'],
+    ['eggs, milk', 'egg'],
+    ['eggs, milk', 'dairy'],
+    ['whey', 'dairy'],
+    ['tofu', 'soy'],
+    ['semolina', 'gluten'],
+    ['coeliac', 'gluten'],
   ])('a user allergic to "%s" is protected from "%s"', (typed, tag) => {
     expect(checkAllergenSafety([tag], [typed]).safe).toBe(false);
   });
@@ -141,7 +150,15 @@ describe('Allergen spellings', () => {
     expect(checkAllergenSafety([], ['fish'], 'Jeera Rice').safe).toBe(true);
   });
 
+  it.each(['seafood', 'fish allergy', 'Fish, mustard'])('a user allergic to "%s" is protected from fish', (typed) => {
+    expect(checkAllergenSafety([], [typed], 'Fish Fry (Large)').safe).toBe(false);
+  });
+
   it('does not over-block unrelated tags', () => {
+    expect(checkAllergenSafety(['peanut'], ['tree nuts']).safe).toBe(true);
+    expect(checkAllergenSafety(['tree_nut'], ['peanut allergy']).safe).toBe(true);
+    expect(checkAllergenSafety(['egg'], ['eggplant']).safe).toBe(true);
+    expect(checkAllergenSafety([], ['no nuts please'], 'Jeera Rice').safe).toBe(true);
     expect(checkAllergenSafety(['dairy', 'gluten'], ['peanut', 'soy']).safe).toBe(true);
   });
 });

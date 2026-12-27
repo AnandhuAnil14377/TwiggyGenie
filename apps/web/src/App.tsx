@@ -42,7 +42,7 @@ export function App() {
 
   const [cart, setCart] = useState<CartView | null>(null);
   const [group, setGroup] = useState<GroupInfo | null>(null);
-  const [preview, setPreview] = useState<OrderPreview | null>(null);
+  const [latestPreview, setPreview] = useState<OrderPreview | null>(null);
   const [orders, setOrders] = useState<OrderDetail[]>([]);
   const [trackedOrderId, setTrackedOrderId] = useState<string | null>(null);
   const [ordersLoading, setOrdersLoading] = useState(false);
@@ -77,21 +77,27 @@ export function App() {
     return () => es.close();
   }, [activeOrderId]);
 
-  // While the cart is shared, pick up what friends add. Their change voids a preview made before it.
-  const cartVersion = cart?.version;
+  // Hide a preview once the cart has moved on, whoever changed it.
+  const preview =
+    latestPreview && (latestPreview.cart_version ?? Infinity) >= (cart?.version ?? 0) ? latestPreview : null;
+
+  // While the cart is shared, pick up what friends add.
   useEffect(() => {
     if (!group) return;
     const timer = setInterval(() => {
       void api
         .getCart()
-        .then((res) => {
-          applyCart(res);
-          if (res.cart.version !== cartVersion) setPreview(null);
-        })
+        .then(applyCart)
         .catch(() => {}); // the next tick tries again
     }, 5000);
     return () => clearInterval(timer);
-  }, [group?.code, cartVersion]);
+  }, [group?.code]);
+
+  const handleCancelPreview = () => {
+    setPreview(null);
+    // Without this, a later "yes" in the chat could still confirm it.
+    void api.cancelPreview().catch(() => showToast('error', 'Could not cancel the preview.'));
+  };
 
   const handleShareCart = async () => {
     try {
@@ -250,6 +256,7 @@ export function App() {
       { id: assistantMsgId, role: 'assistant', content: '', toolCalls: [], status: 'streaming' },
     ]);
     setStreaming(true);
+    setPreview(null); // the server drops it too, unless this message is the yes
 
     try {
       await api.streamChat(text, (ev) => {
@@ -446,7 +453,7 @@ export function App() {
               onSendMessage={handleSendMessage}
               onResetChat={handleResetChat}
               onConfirmOrder={handleConfirmOrder}
-              onCancelPreview={() => setPreview(null)}
+              onCancelPreview={handleCancelPreview}
             />
           )}
           {tab === 'browse' && (
@@ -493,7 +500,7 @@ export function App() {
             onShareCart={() => void handleShareCart()}
             onPreviewOrder={() => void handlePreviewOrder()}
             onConfirmOrder={(id) => void handleConfirmOrder(id)}
-            onCancelPreview={() => setPreview(null)}
+            onCancelPreview={handleCancelPreview}
           />
         </aside>
       </div>
@@ -535,7 +542,7 @@ export function App() {
               onShareCart={() => void handleShareCart()}
               onPreviewOrder={() => void handlePreviewOrder()}
               onConfirmOrder={(id) => void handleConfirmOrder(id)}
-              onCancelPreview={() => setPreview(null)}
+              onCancelPreview={handleCancelPreview}
             />
           </div>
         </div>

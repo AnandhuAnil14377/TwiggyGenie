@@ -93,7 +93,13 @@ export async function addGroupItem(code: string, input: { name: string; dish_id:
   const [existing] = await db.select().from(cartItems).where(inCart).limit(1);
   // shortcut: two friends adding the same dish in the same instant count once; lock the row if that matters.
   // addToCart applies the host's allergy, diet and closed-restaurant checks.
-  await addToCart(cart.userId, { dish_id: dish.id, quantity: (existing?.quantity ?? 0) + 1 });
+  await addToCart(cart.userId, { dish_id: dish.id, quantity: (existing?.quantity ?? 0) + 1 }).catch((err) => {
+    if (err instanceof TwiggyError && ['ALLERGEN_CONFLICT', 'DIET_CONFLICT'].includes(err.code)) {
+      // The real reason would tell a stranger the host's allergies or diet.
+      throw new TwiggyError('DISH_UNAVAILABLE', "This dish can't be added to this group order. Pick one from the menu.", 400);
+    }
+    throw err;
+  });
 
   const names = new Set(existing?.addedBy?.split(', ') ?? []).add(
     sanitizeCatalogText(input.name, 30).replace(/,/g, ' ') || 'Friend'
