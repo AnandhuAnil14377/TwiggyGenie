@@ -93,6 +93,8 @@ These fill gaps in the brief. Check each against the dataset and the 40 intents.
 | Confirmation expiry | 10 minutes. |
 | Cancel | Allowed in `PLACED` and `ACCEPTED` only. |
 | Travel speed | 20 km/h on straight-line distance. |
+| Open or closed | The dataset's `is_open` flag decides. Opening hours are shown but not enforced. |
+| Group orders | Friends add dishes through a link. The host's profile, budget and confirmation apply to the whole cart. |
 
 ## 7. Good to have and bonus
 
