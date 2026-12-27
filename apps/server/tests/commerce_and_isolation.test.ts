@@ -64,6 +64,15 @@ describe('Commerce API, Guardrails & Per-User Isolation Integration Tests', () =
     expect(firstDish).toEqual([...firstDish].sort((a, b) => Number(b) - Number(a)));
   });
 
+  it('survives the database dropping idle connections, as Neon does when it sleeps', async () => {
+    await Promise.all([1, 2, 3].map(() => pool.query('select pg_sleep(0.05)')));
+    await pool.query(
+      'select pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid()'
+    );
+    await new Promise((r) => setTimeout(r, 100));
+    expect((await pool.query('select 1 as ok')).rows).toEqual([{ ok: 1 }]);
+  });
+
   it('isolates carts and orders strictly per user (User A cannot access User B order -> NOT_FOUND)', async () => {
     const tokenARes = await request(app).post('/api/eval/token').send({
       diet: 'veg',
