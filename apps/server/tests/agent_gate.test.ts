@@ -174,6 +174,13 @@ describe('LLM provider errors', () => {
     await expect(t.turn('hi')).rejects.toMatchObject({ kind: 'model_not_found', retryable: false });
   }, 60000);
 
+  it('waits out a short rate limit without the user noticing', async () => {
+    const t = await setup(900, () => 1);
+    gemini.script([{ text: 'Hello!' }]);
+    gemini.failWith(429, 'Quota exceeded', 3);
+    expect((await t.turn('hi')).replied).toBe(true);
+  });
+
   it('gives up on a provider that never answers', async () => {
     const t = await setup(900, () => 1);
     config.LLM_TIMEOUT_MS = 200;

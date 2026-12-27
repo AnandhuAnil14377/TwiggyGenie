@@ -439,6 +439,7 @@ export async function runAgentTurn(params: {
       messages,
       tools: activeTools,
       stopWhen: stepCountIs(8),
+      maxRetries: 3, // waits 2, 4 and 8 seconds, enough for a short burst over a free key's limit
       timeout: { stepMs: config.LLM_TIMEOUT_MS },
       onError: ({ error }) => {
         streamError ??= error;

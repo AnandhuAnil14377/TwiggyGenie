@@ -8,7 +8,8 @@ export type ScriptStep = Json | ((requestBody: Json) => Json);
 export interface FakeGemini {
   requests: Json[];
   script(steps: ScriptStep[]): void;
-  failWith(status: number, message: string): void;
+  /** Fails every request, or only the next `times`. */
+  failWith(status: number, message: string, times?: number): void;
   /** Never answers, like an overloaded provider, until the caller aborts. */
   hang(): void;
   restore(): void;
@@ -19,6 +20,7 @@ export function installFakeGemini(): FakeGemini {
   const requests: Json[] = [];
   let steps: ScriptStep[] = [];
   let failure: { status: number; message: string } | null = null;
+  let failuresLeft = 0;
   let hanging = false;
 
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -32,7 +34,7 @@ export function installFakeGemini(): FakeGemini {
         init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason), { once: true });
       });
     }
-    if (failure) {
+    if (failure && failuresLeft-- > 0) {
       return new Response(
         JSON.stringify({ error: { code: failure.status, message: failure.message, status: 'ERR' } }),
         { status: failure.status, headers: { 'content-type': 'application/json', 'retry-after-ms': '1' } }
@@ -57,7 +59,8 @@ export function installFakeGemini(): FakeGemini {
       hanging = false;
       steps = [...next];
     },
-    failWith(status, message) {
+    failWith(status, message, times = Infinity) {
+      failuresLeft = times;
       failure = { status, message };
     },
     hang() {

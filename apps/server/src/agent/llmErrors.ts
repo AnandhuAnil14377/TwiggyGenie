@@ -4,10 +4,10 @@ export type LlmErrorKind = 'auth' | 'rate_limit' | 'daily_quota' | 'model_not_fo
 
 const USER_MESSAGES: Record<LlmErrorKind, string> = {
   auth: "Genie's AI provider rejected the API key. Check the LLM key in the server settings.",
-  rate_limit: 'Genie is getting too many requests right now. Try again in a minute.',
+  rate_limit: 'Genie is busy right now. Wait a minute and try again. Your cart is saved.',
   daily_quota: "Genie has used up its AI provider's free requests for today. Browsing, cart and orders still work.",
   model_not_found: "Genie's AI model is not available. Check LLM_MODEL in the server settings.",
-  unavailable: "Genie's AI provider is not responding. Try again in a minute.",
+  unavailable: "Genie is not responding right now. Try again in a minute. Your cart is saved.",
   unknown: 'Genie could not get an answer from its AI provider. Try again.',
 };
 
