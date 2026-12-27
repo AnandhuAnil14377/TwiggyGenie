@@ -102,6 +102,15 @@ describe('Genie confirmation gate against a misbehaving model', () => {
     expect(names).not.toContain('place_order');
   });
 
+  it('places a confirmed order even if the model tries to preview the same cart again', async () => {
+    const t = await setup(9000, () => 1);
+    const { confirmation_id } = await previewOrder(t.user.id);
+    gemini.script([call('preview_order'), call('place_order', { confirmation_id }), { text: 'Placed.' }]);
+    const res = await t.turn('yes');
+    expect(res.toolCalls.map((c) => c.ok)).toEqual([false, true]);
+    expect(await t.placed()).toHaveLength(1);
+  });
+
   it('does not let a yes to a later question approve an earlier preview', async () => {
     const t = await setup(9000, () => 1);
     const { confirmation_id } = await previewOrder(t.user.id);

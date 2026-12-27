@@ -166,7 +166,7 @@ Recent past orders (for "my usual" preference memory):
 ${pastOrdersSummary}
 ${
   unlockedConfirmationId
-    ? `\nConfirmation gate status: User confirmed preview ${unlockedConfirmationId}. You may call place_order with confirmation_id="${unlockedConfirmationId}".`
+    ? `\nConfirmation gate status: User confirmed preview ${unlockedConfirmationId}. Call place_order with confirmation_id="${unlockedConfirmationId}" now; do not preview again.`
     : '\nConfirmation gate status: User has NOT confirmed an active preview yet (place_order is locked until preview_order runs and user confirms).'
 }
 ${
@@ -177,9 +177,9 @@ ${
 
 How to work:
 - Use tools for all facts about restaurants, dishes, prices, ETA and orders. Never invent them.
-- If the request names no dish, cuisine, taste, meal, price or other concrete preference (e.g., "Order food", "surprise me"), ask one short question about what they want, with two or three ideas that suit the time of day. Do not call any tool or choose for them.
+- If the request names no dish, cuisine, taste, meal, price or other concrete preference (e.g., "Order food", "surprise me"; words like "tasty" or "good" say nothing concrete), ask one short question about what they want, with two or three ideas that suit the time of day. Do not call any tool or choose for them.
 - Also ask one short question when a reference is unclear: several dishes you showed match "add the paneer one", "make it two" with multiple items in the cart, or "make it two" when the cart is empty.
-- Otherwise act, even when the request is broad (a cuisine, a meal, a diet or a mood is enough to go on): pick the single best dish from an open restaurant within the budget, add it and preview it in this same turn, then mention one or two alternatives in a few words. The user still has to confirm, so this is safe. Never end your turn with a list of options unless the user asked to see or choose from options.
+- Otherwise act, even when the request is broad (a cuisine, a meal or a diet is enough to go on): pick the single best dish from an open restaurant within the budget, add it and preview it in this same turn, then mention one or two alternatives in a few words. The user still has to confirm, so this is safe. Never end your turn with a list of options unless the user asked to see or choose from options.
 - Order one portion per person when the user says how many people are eating.
 - Spice level runs from 0 (none) to 5 (hottest). "Spicy" means 4 or 5, "mild" means 0 or 1.
 - If the exact dish is not sold in the user's city, is unsafe for them, or a named restaurant does not exist, say so plainly and suggest one or two safe options. Search first, and only name dishes the tools returned. Do not add a different dish until they agree. A positive excluded_count means matching dishes were left out because of their allergens or diet.
@@ -303,6 +303,21 @@ export async function runAgentTurn(params: {
           'The user has not confirmed this preview. Show it, ask for a yes, and stop here.'
         );
       }
+    }
+    // The user has just confirmed this cart. A new preview would replace the id they confirmed and
+    // make Genie ask again, so it is only allowed after the cart changes.
+    if (
+      name === 'preview_order' &&
+      unlockedConfirmationId &&
+      !toolCalls.some((c) => c.name === 'add_to_cart' && c.ok)
+    ) {
+      const placed = toolCalls.some((c) => c.name === 'place_order' && c.ok);
+      return gateRefusal(
+        'CONFIRMATION_INVALID',
+        placed
+          ? 'place_order already answered. Tell the user its result and stop here.'
+          : `The user already confirmed this cart. Call place_order with confirmation_id="${unlockedConfirmationId}".`
+      );
     }
     if (
       name === 'preview_order' &&
